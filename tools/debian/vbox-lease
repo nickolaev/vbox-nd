@@ -1,0 +1,22 @@
+#!/bin/sh
+# udhcpc supplies the address, mask, routers and DNS servers in the environment.
+set -eu
+[ "$interface" = eth0 ] || exit 1
+case "$1" in
+    deconfig)
+        ip -4 addr flush dev eth0
+        : > /run/resolv.conf
+        ;;
+    bound|renew)
+        ifconfig eth0 "$ip" netmask "${subnet:-255.255.255.0}" up
+        ip -4 route del default dev eth0 2>/dev/null || :
+        for gateway in ${router:-}; do
+            ip route replace default via "$gateway" dev eth0
+            break
+        done
+        for server in ${dns:-}; do printf 'nameserver %s\n' "$server"; done > /run/resolv.conf
+        if [ "$1" = bound ] && [ ! -e /run/vbox-ntp ]; then
+            /usr/local/lib/vbox/busybox ntpd -p pool.ntp.org && touch /run/vbox-ntp
+        fi
+        ;;
+esac

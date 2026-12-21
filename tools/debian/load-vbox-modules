@@ -1,0 +1,14 @@
+#!/bin/bash
+# VJ startup order, excluding the vendor daemons and configuration mounts.
+set -e
+if [ "$(uname -r)" != 3.4.100_stm24_0309.3-rc1-B2064_h205-STSDK ]; then
+    echo "VBox modules require the stock VJ.2.66 kernel" >&2
+    exit 1
+fi
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export MODULES_INSTALL_DIR=/root/modules
+echo /usr/local/lib/vbox/mdev > /proc/sys/kernel/hotplug
+insmod /root/cimax+usb_driver.ko
+# The stock script uses 'source' and expects Bash.
+bash "$MODULES_INSTALL_DIR/load_modules.sh"
+/usr/local/bin/aba2030/bin/load aba

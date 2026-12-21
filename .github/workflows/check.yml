@@ -1,0 +1,29 @@
+name: Source checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Screen Git history for generated artifacts
+        run: python3 scripts/check_public_history.py
+      - name: Check browser code and test prerequisites
+        run: |
+          node --check tools/stapi/web/app.js
+          for tool in cc mke2fs e2fsck resize2fs; do command -v "$tool"; done
+      - name: Run tests without firmware
+        run: make test
+      - name: Cross-compile the SH4 helpers without firmware
+        run: make debian-grow debian-tuner

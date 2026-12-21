@@ -1,0 +1,45 @@
+#!/bin/sh
+# BusyBox init runs this after the bootstrap has moved proc, sys and dev.
+set -eu
+export PATH=/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+if [ ! -f /.bootstrap/root-loop ] && mountpoint -q /.bootstrap; then umount -l /.bootstrap; fi
+mount -t tmpfs -o mode=0755 tmpfs /run
+mkdir -p /run/sshd /dev/pts /dev/shm
+chmod 666 /dev/null /dev/zero /dev/full /dev/random /dev/urandom /dev/tty /dev/ptmx
+mount -t devpts -o gid=5,mode=620 devpts /dev/pts
+mount -t tmpfs -o mode=1777 tmpfs /dev/shm
+ln -sf /proc/self/fd /dev/fd
+# A missing RTC must not put account creation or package signatures in the future.
+built=$(stat -c %Y /etc/vbox-packages)
+if [ "$(date +%s)" -lt "$built" ]; then date -s "@$built" || echo "Clock update failed" >&2; fi
+hostname -F /etc/hostname
+ip link set lo up
+if [ -d /sys/class/net/eth0 ]; then
+    ip link set eth0 up
+    busybox udhcpc -b -i eth0 -x "hostname:$(hostname)" -s /usr/local/sbin/vbox-lease &
+fi
+
+# Start the authenticated recovery service before SSH key generation.
+if busybox telnetd -p 23 -l /bin/login; then
+    echo "VBox Debian: Telnet started on $(hostname)"
+else
+    echo 'VBox Debian: Telnet startup failed' >&2
+fi
+
+# Linux 3.4 lacks getrandom. glibc's fallback needs the kernel random
+# device inside the SSH privilege-separation chroot.
+mkdir -p /run/sshd/dev
+mknod -m 666 /run/sshd/dev/urandom c 1 9
+
+# Generate a distinct host identity once per writable installation.
+key=/etc/ssh/ssh_host_ed25519_key
+if [ ! -s "$key" ]; then ssh-keygen -q -t ed25519 -N '' -f "$key"; fi
+/usr/sbin/sshd -t
+/usr/sbin/sshd
+echo "VBox Debian: SSH started on $(hostname)"
+if [ "$(uname -r)" = 3.4.100_stm24_0309.3-rc1-B2064_h205-STSDK ]; then
+    /usr/local/sbin/load-vbox-modules || echo 'VBox module startup failed' >&2
+fi
+if [ -f /etc/vbox-swap-mib ]; then
+    /usr/local/sbin/vbox-swap || echo 'VBox swap setup failed' >&2
+fi

@@ -1,0 +1,10 @@
+#!/bin/sh
+# BusyBox init's restart action replaces PID 1 after terminating services.
+set -eu
+[ "$(id -u)" = 0 ] && [ -f /.bootstrap/root-loop ] || exit 1
+case "${0##*/}" in
+    reboot|poweroff|halt) echo "${0##*/}" > /.bootstrap/action ;;
+    *) exit 1 ;;
+esac
+sync
+kill -QUIT 1

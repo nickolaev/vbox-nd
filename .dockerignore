@@ -1,0 +1,3 @@
+# Only the SH4 toolchain build copies files from the checkout.
+**
+!tools/qemu/vendor/musl-1.2.5.tar.gz

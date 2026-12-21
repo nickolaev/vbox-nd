@@ -1,0 +1,29 @@
+#!/.bootstrap/bin/sh
+# Running as PID 1 from the retained ramdisk, using its static BusyBox.
+set -eu
+[ "$$" = 1 ] || exit 1
+export PATH=/.bootstrap/bin
+failed() {
+    echo 'VBox file shutdown failed. Filesystems may still be mounted.' >&2
+    while :; do sleep 60; done
+}
+trap failed EXIT
+action=$(cat /.bootstrap/action)
+case "$action" in reboot|poweroff|halt) ;; *) exit 1 ;; esac
+sync
+umount /dev/pts
+umount /dev/shm
+umount /run
+for dir in dev sys proc; do
+    mount -o move "/$dir" "/.bootstrap/$dir"
+done
+cd /.bootstrap
+pivot_root . newroot
+cd /
+export PATH=/bin
+umount /newroot
+losetup -d "$(cat /root-loop)"
+sync
+umount /media
+echo 'VBox file shutdown: ext2 unmounted, loop detached, FAT unmounted'
+exec /bin/busybox "$action" -f

@@ -1,0 +1,19 @@
+#!/bin/sh
+# Run from the directory containing the Debian binary and matching stock libraries.
+set -eu
+cd "$(dirname "$0")"
+sha256sum --check --status stock.sha256 || {
+    echo 'Missing or mismatched VJ.2.66 tuner files' >&2
+    exit 1
+}
+if pidof vboxDaemon >/dev/null 2>&1; then
+    echo 'Stop vboxDaemon before using this adapter' >&2
+    exit 1
+fi
+for dev in /dev/stapi/*_ioctl; do
+    [ -c "$dev" ] || continue
+    key=$(basename "$dev" | LC_ALL=C tr '[:lower:]' '[:upper:]')
+    export "${key}_DEV_PATH=$dev"
+done
+export MME_IOCTL_DEV_PATH=/dev/stapi/mme
+exec ./bridge "$@"

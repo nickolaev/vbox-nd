@@ -1,0 +1,5 @@
+::sysinit:/usr/local/sbin/vbox-start
+::respawn:/bin/busybox getty -L 115200 console
+::ctrlaltdel:/sbin/reboot
+::shutdown:/bin/sync
+::restart:/.bootstrap/cleanup

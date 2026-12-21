@@ -1,0 +1,95 @@
+"""Profile selection, guest setup and DHCP lease lifecycle without a network."""
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "scripts"))
+import debian
+
+import build
+
+
+class Debian(unittest.TestCase):
+    def test_options(self):
+        self.assertEqual(debian.options("vbox", "2G"), 2**31)
+        self.assertEqual(debian.options("lab-01", "1536M"), 1536 * 2**20)
+        for name in ("", "-lab", "lab-", "lab.local", "a" * 64, "x\ny"):
+            with self.assertRaises(ValueError):
+                debian.options(name, "2G")
+        for size in ("0", "512M", "2GB", "-2G", "2048G"):
+            with self.assertRaises(ValueError):
+                debian.options("vbox", size)
+
+    def test_profile_selection(self):
+        def command(*args):
+            env = dict(os.environ)
+            env.pop("ROOTFS", None)
+            return subprocess.check_output(
+                ["make", "-n", "docker-image", "UPDATE=test", *args], cwd=REPO, env=env, text=True)
+        self.assertNotIn("--rootfs debian", command())
+        result = command("ROOTFS=debian")
+        self.assertIn('--hostname "vbox" --size "2G" --grow "yes"', result)
+        self.assertIn("--network none", result)
+
+        file_args = command("ROOTFS=debian-file")
+        self.assertIn('--rootfs debian-file', file_args)
+        self.assertIn('--grow "no"', file_args)
+
+    def test_file_build_rejects_growth_and_oversize_before_writing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "output"
+            for args in ({"grow": True}, {"size": "4G"}):
+                with self.assertRaises(ValueError):
+                    build.build(None, out, "debian-file", **args)
+                self.assertFalse(out.exists())
+
+    def test_config(self):
+        for grow, file_root in ((True, False), (False, False), (False, True)):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for name in ("etc/ssh/sshd_config.d", "etc/skel", "usr/sbin", "home/admin"):
+                    (root / name).mkdir(parents=True)
+                (root / "etc/vbox-packages").write_text((debian.TOOLS / "packages").read_text())
+                (root / "etc/vbox-applets").write_text("init udhcpc getty telnetd reboot halt poweroff")
+                debian.configure(root, "lab-01", grow, file_root)
+                self.assertEqual((root / "etc/vbox-swap-mib").exists(), not file_root)
+                self.assertEqual((root / "usr/local/sbin/vbox-swap").exists(), not file_root)
+                if not file_root:
+                    self.assertEqual((root / "etc/vbox-swap-mib").read_text(), "512\n")
+                self.assertEqual((root / "usr/local/sbin/vbox-stop").exists(), file_root)
+                self.assertEqual("::restart:/.bootstrap/cleanup" in (root / "etc/inittab").read_text(), file_root)
+                self.assertEqual((root / "usr/sbin/reboot").resolve().name,
+                                 "vbox-stop" if file_root else "busybox")
+                self.assertEqual((root / "etc/vbox-grow-root").exists(), grow)
+                self.assertEqual((root / "etc/hostname").read_text(), "lab-01\n")
+                self.assertIn("127.0.1.1 lab-01", (root / "etc/hosts").read_text())
+                policy = (root / "etc/ssh/sshd_config.d/00-vbox.conf").read_text()
+                self.assertIn("PermitRootLogin no", policy)
+                self.assertIn("AllowUsers admin", policy)
+                self.assertIn('-x "hostname:$(hostname)"', (root / "usr/local/sbin/vbox-start").read_text())
+
+    def test_lease(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("ip", "ifconfig", "busybox"):
+                program = root / name
+                program.write_text('#!/bin/sh\necho "$@" >> "$TRACE"\n')
+                program.chmod(0o755)
+            script = (debian.TOOLS / "vbox-lease").read_text()
+            lease = root / "lease"
+            lease.write_text(script.replace("/run/", tmp + "/").replace("/usr/local/lib/vbox/", ""))
+            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"], TRACE=tmp + "/trace",
+                       interface="eth0", ip="192.0.2.23", subnet="255.255.255.0",
+                       router="192.0.2.1", dns="192.0.2.2 192.0.2.3")
+            for event in ("bound", "renew", "deconfig"):
+                subprocess.run(["sh", lease, event], env=env, check=True)
+                expected = "" if event == "deconfig" else "nameserver 192.0.2.2\nnameserver 192.0.2.3\n"
+                self.assertEqual((root / "resolv.conf").read_text(), expected)
+            log = (root / "trace").read_text()
+            self.assertIn("route replace default via 192.0.2.1 dev eth0", log)
+            self.assertIn("eth0 192.0.2.23 netmask 255.255.255.0 up", log)
+            self.assertEqual(log.count("ntpd"), 1)

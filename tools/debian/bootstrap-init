@@ -1,0 +1,49 @@
+#!/bin/sh
+# Legacy ext2 ramdisk PID 1. No vendor services or flash mounts.
+set -eu
+export PATH=/sbin:/bin
+uuid=@UUID@
+failed() {
+    echo 'Debian bootstrap failed. Power off and remove USB for recovery.' >&2
+    while :; do sleep 60; done
+}
+trap failed EXIT
+echo "VBox bootstrap: waiting for $uuid"
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs -o mode=0755 tmpfs /dev
+tries=30
+part=
+while [ "$tries" -gt 0 ]; do
+    mdev -s
+    for candidate in /dev/sd[a-z]2; do
+        [ -b "$candidate" ] || continue
+        if grow --check "${candidate%2}" "$candidate" "$uuid"; then
+            [ -z "$part" ] || { echo 'Ambiguous Debian root' >&2; exit 1; }
+            part=$candidate
+        fi
+    done
+    [ -z "$part" ] || break
+    tries=$((tries - 1))
+    sleep 1
+done
+[ -n "$part" ] || exit 1
+echo "VBox bootstrap: found $part"
+mount -t ext2 -o ro,nosuid,nodev,noexec "$part" /newroot
+[ -f /newroot/sbin/init ] || exit 1
+expand=no
+if [ -f /newroot/etc/vbox-grow-root ]; then expand=yes; fi
+umount /newroot
+if [ "$expand" = yes ]; then grow "${part%2}" "$part" "$uuid"; fi
+mount -t ext2 -o rw "$part" /newroot
+if [ "$expand" = yes ]; then
+    rm /newroot/etc/vbox-grow-root
+    sync
+fi
+for dir in sys dev proc; do
+    mount -o move "/$dir" "/newroot/$dir"
+done
+cd /newroot
+pivot_root . .bootstrap
+cd /
+exec /sbin/init

@@ -1,0 +1,87 @@
+#!/bin/sh
+# PID 1 on the RAM disk. Only a volume with this exact pair is eligible.
+set -eu
+export PATH=/sbin:/bin
+uuid=@UUID@
+image=/media/@NAME@/ROOT.EXT
+marker=/media/@NAME@/ID.TXT
+loop=
+failed() {
+    echo 'Debian bootstrap failed. Power off and remove USB for recovery.' >&2
+    # Release only resources acquired before the handoff.
+    if [ -d /media ]; then
+        umount /newroot 2>/dev/null || :
+        if [ -n "$loop" ]; then losetup -d "$loop" || :; fi
+        umount /media 2>/dev/null || :
+    fi
+    while :; do sleep 60; done
+}
+trap failed EXIT
+# The stock kernel mounts ram0 read-only. Keep loop and shutdown state
+# on that RAM disk, separate from the FAT drive and Debian filesystem.
+mount -t ext2 -o remount,rw /dev/ram0 /
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs -o mode=0755 tmpfs /dev
+opts=nosuid,nodev,noexec,umask=077
+matches() {
+    [ -f "$marker" ] && [ "$(stat -c %s "$marker")" = 37 ] &&
+        [ "$(cat "$marker")" = "$uuid" ]
+}
+validate() {
+    matches || return 1
+    [ -f "$image" ] && [ "$(stat -c %s "$image")" = @BYTES@ ] ||
+        { echo 'Missing or incomplete ROOT.EXT'; return 1; }
+    # ext2 magic and UUID are inside the superblock at byte 1024.
+    [ "$(od -An -tx1 -j1080 -N2 "$image" | tr -d ' \n')" = 53ef ] &&
+    [ "$(od -An -tx1 -j1128 -N16 "$image" | tr -d ' \n')" = "@HEX@" ] ||
+        { echo 'Wrong ROOT.EXT identity'; return 1; }
+}
+echo "VBox file bootstrap: waiting for $uuid"
+tries=30
+part=
+while [ "$tries" -gt 0 ]; do
+    mdev -s
+    for candidate in /dev/sd[a-z]1; do
+        [ -b "$candidate" ] || continue
+        mount -t vfat -o "ro,$opts" "$candidate" /media || continue
+        if matches; then
+            [ -z "$part" ] || { echo 'Ambiguous Debian media'; exit 1; }
+            validate
+            part=$candidate
+        fi
+        umount /media
+    done
+    [ -z "$part" ] || break
+    tries=$((tries - 1))
+    sleep 1
+done
+[ -n "$part" ] || exit 1
+mount -t vfat -o "rw,$opts" "$part" /media
+validate
+# Never detach or reuse someone else's association.
+for dev in /dev/loop[0-9]*; do
+    [ -b "$dev" ] || continue
+    backing=/sys/block/${dev##*/}/loop/backing_file
+    if [ -r "$backing" ] && [ "$(cat "$backing")" = "$image" ]; then
+        echo 'ROOT.EXT is already attached'
+        exit 1
+    fi
+done
+free=$(losetup -f)
+[ -b "$free" ]
+losetup "$free" "$image"
+loop=$free
+echo "$loop" > /root-loop
+echo "VBox file bootstrap: $part $image on $loop"
+e2fsck -p "$loop" || [ "$?" = 1 ]
+mount -t ext2 -o rw "$loop" /newroot
+[ -f /newroot/sbin/init ] && [ ! -e /newroot/etc/vbox-grow-root ] || exit 1
+for dir in sys dev proc; do
+    mount -o move "/$dir" "/newroot/$dir"
+done
+# Preserve the RAM disk and private FAT mount for clean shutdown.
+cd /newroot
+pivot_root . .bootstrap
+cd /
+exec /sbin/init
