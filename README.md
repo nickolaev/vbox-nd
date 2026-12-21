@@ -15,7 +15,7 @@ XTi 3452-21. Other variants may differ.
 | [File-backed Debian](#file-backed-debian-on-an-existing-fat32-volume) | Debian trial on an existing FAT32 volume, without the tuner service | Fixed-size ext2 file, 2 GiB by default |
 
 **Use an isolated network.** The stock image enables `root/root` over SSH.
-Debian starts with `admin/admin`, sudo and cleartext Telnet recovery. The TV
+Debian starts with `admin/admin`, sudo and SSH. The TV
 service exposes channels over unauthenticated HTTP. Read [boot and recovery](#boot-and-recovery)
 before writing a drive. A whole-disk write erases the destination.
 
@@ -163,10 +163,7 @@ use the leased IP. The password is `admin`, including for sudo. Root SSH is
 disabled. Keep the device isolated and change this public password.
 The first startup generates an Ed25519 host key on the USB root.
 The lease hook configures the default route, DNS, and clock synchronization.
-An authenticated Telnet fallback starts on port 23 before SSH. Log in with
-the same `admin` account. Telnet sends credentials and session traffic in
-cleartext, so use it only on an isolated, trusted network and change the
-default password.
+SSH is the only remote shell. No Telnet service starts.
 Check the time before using `sudo apt update`. The installed tools include
 GCC/G++, make, Git, Python, GDB, strace and networking utilities.
 

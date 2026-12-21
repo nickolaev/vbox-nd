@@ -37,9 +37,9 @@ provides one IDE disk and no ram0. The harness therefore repacks the
 bootstrap programs into an initramfs and transfers them to a separate
 tmpfs so the production partition discovery and pivot_root path run.
 
-A test-only BusyBox init action checks hostname, Telnet login and password
-rejection on guest loopback, including after stopping SSH, the SSH chroot's
-kernel random device, password SSH to guest
+A test-only BusyBox init action checks the hostname, verifies that TCP port
+23 has no listener on either boot, and tests the SSH chroot's kernel random
+device, password SSH to guest
 loopback, sudo, APT startup, dpkg audit, and native compilation and execution
 of a C program. The harness checks the MBR and ext2 sizes directly. It then
 boots the same test disk again with more tail space, verifies that the

@@ -30,19 +30,17 @@ def initramfs(bootstrap, directory):
     init.write_text(init.read_text().replace(handoff, """
 if [ ! -f /newroot/vbox-smoke ]; then
     /bin/busybox cp /smoke /newroot/vbox-smoke
-    /bin/busybox cp /telnet-check.py /newroot/vbox-telnet-check.py
     echo '::sysinit:/bin/sh /vbox-smoke' >> /newroot/etc/inittab
 fi
 """ + handoff))
     (tree / "smoke").write_bytes(Path(__file__).with_name("debian-guest.sh").read_bytes())
-    (tree / "telnet-check.py").write_bytes(Path(__file__).with_name("telnet-check.py").read_bytes())
     # pivot_root cannot detach the kernel's initial rootfs. Put the real
     # bootstrap on a separate tmpfs so its regular pivot_root path runs.
     (tree / "ram").mkdir()
     (tree / "init").write_text("""#!/bin/sh
 set -eu
 /bin/mount -t tmpfs tmpfs /ram
-/bin/busybox cp -a /bin /dev /etc /lib /newroot /proc /run /sbin /sys /tmp /smoke /telnet-check.py /ram/
+/bin/busybox cp -a /bin /dev /etc /lib /newroot /proc /run /sbin /sys /tmp /smoke /ram/
 exec /bin/busybox switch_root /ram /sbin/init
 """)
     (tree / "init").chmod(0o755)
@@ -150,7 +148,6 @@ def run_file(kernel, image, directory):
     edit("rm /etc/inittab")
     edit(f"write {inittab} /etc/inittab")
     edit(f"write {Path(__file__).with_name('debian-guest.sh')} /vbox-smoke")
-    edit(f"write {Path(__file__).with_name('telnet-check.py')} /vbox-telnet-check.py")
     subprocess.run(["e2fsck", "-fn", root], check=True)
     # usb.build_file uses contiguous clusters and stores the trial directory
     # at cluster 3. Locate the file from its FAT directory entry.

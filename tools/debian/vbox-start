@@ -19,13 +19,6 @@ if [ -d /sys/class/net/eth0 ]; then
     busybox udhcpc -b -i eth0 -x "hostname:$(hostname)" -s /usr/local/sbin/vbox-lease &
 fi
 
-# Start the authenticated recovery service before SSH key generation.
-if busybox telnetd -p 23 -l /bin/login; then
-    echo "VBox Debian: Telnet started on $(hostname)"
-else
-    echo 'VBox Debian: Telnet startup failed' >&2
-fi
-
 # Linux 3.4 lacks getrandom. glibc's fallback needs the kernel random
 # device inside the SSH privilege-separation chroot.
 mkdir -p /run/sshd/dev

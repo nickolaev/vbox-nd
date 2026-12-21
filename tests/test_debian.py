@@ -54,7 +54,7 @@ class Debian(unittest.TestCase):
                 for name in ("etc/ssh/sshd_config.d", "etc/skel", "usr/sbin", "home/admin"):
                     (root / name).mkdir(parents=True)
                 (root / "etc/vbox-packages").write_text((debian.TOOLS / "packages").read_text())
-                (root / "etc/vbox-applets").write_text("init udhcpc getty telnetd reboot halt poweroff")
+                (root / "etc/vbox-applets").write_text("init udhcpc getty reboot halt poweroff")
                 debian.configure(root, "lab-01", grow, file_root)
                 self.assertEqual((root / "etc/vbox-swap-mib").exists(), not file_root)
                 self.assertEqual((root / "usr/local/sbin/vbox-swap").exists(), not file_root)
@@ -70,7 +70,10 @@ class Debian(unittest.TestCase):
                 policy = (root / "etc/ssh/sshd_config.d/00-vbox.conf").read_text()
                 self.assertIn("PermitRootLogin no", policy)
                 self.assertIn("AllowUsers admin", policy)
-                self.assertIn('-x "hostname:$(hostname)"', (root / "usr/local/sbin/vbox-start").read_text())
+                startup = (root / "usr/local/sbin/vbox-start").read_text()
+                self.assertIn('-x "hostname:$(hostname)"', startup)
+                self.assertIn("/usr/sbin/sshd", startup)
+                self.assertNotIn("telnetd", startup + (root / "etc/inittab").read_text())
 
     def test_lease(self):
         with tempfile.TemporaryDirectory() as tmp:

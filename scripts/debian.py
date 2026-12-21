@@ -68,7 +68,7 @@ def configure(root, hostname, grow, file_root=False):
     packages = {line.split()[0].split(":")[0] for line in (etc / "vbox-packages").read_text().splitlines()}
     missing = set((TOOLS / "packages").read_text().split()) - packages
     applets = set((etc / "vbox-applets").read_text().split())
-    missing |= {"init", "udhcpc", "getty", "telnetd", "reboot", "halt", "poweroff"} - applets
+    missing |= {"init", "udhcpc", "getty", "reboot", "halt", "poweroff"} - applets
     if missing:
         raise ValueError(f"missing packages or BusyBox applets: {sorted(missing)}")
 

@@ -3,7 +3,7 @@
 This is an experimental independent project, not a VBox Communications
 product. It is not ready to be represented as production firmware. It is
 tested on one device; USB boot and fallback behavior may differ on others.
-Image writing destroys the destination disk. Default accounts and Telnet are
+Image writing destroys the destination disk. Default accounts are
 intended for isolated development networks only.
 
 ## Firmware boundary

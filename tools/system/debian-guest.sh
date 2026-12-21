@@ -11,7 +11,10 @@ if [ -f /etc/vbox-swap-mib ] && [ "$(cat /etc/vbox-swap-mib)" != 0 ]; then
     echo "Swap active"
 fi
 test "$(stat -c '%F %a %t:%T' /run/sshd/dev/urandom)" = 'character special file 666 1:9'
-python3 /vbox-telnet-check.py
+# Check all listening addresses, including IPv6, on both boots.
+listeners=$(ss -H -ltn 'sport = :23')
+test -z "$listeners"
+echo "Telnet port closed"
 key=/etc/ssh/ssh_host_ed25519_key
 test -s "$key"
 if [ -e /vbox-first-boot ]; then
@@ -28,9 +31,6 @@ export SSH_ASKPASS=/run/askpass SSH_ASKPASS_REQUIRE=force
 printf 'admin\n' | ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/run/known_hosts \
     -o PreferredAuthentications=password -o NumberOfPasswordPrompts=1 admin@127.0.0.1 \
     'set -e; test "$(id -un)" = admin; test "$(sudo -S id -u)" = 0; echo "SSH and sudo OK"'
-kill "$(cat /run/sshd.pid)"
-python3 /vbox-telnet-check.py
-echo "Telnet works after SSH stops"
 apt-get --version > /run/apt-version
 head -1 /run/apt-version
 dpkg --audit > /run/audit
