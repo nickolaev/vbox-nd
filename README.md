@@ -1,5 +1,7 @@
 # VBox development USB
 
+[![Source checks](https://github.com/nickolaev/vbox-nd/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/nickolaev/vbox-nd/actions/workflows/check.yml)
+
 Build a bootable USB drive for the VBox XTi 34xx using the stock VJ 2.66
 kernel. The Debian profile turns a supported cable gateway into a DVB-C
 server with automatic channel discovery, a web interface, HTTP streaming
