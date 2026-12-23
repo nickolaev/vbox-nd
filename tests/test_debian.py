@@ -40,6 +40,29 @@ class Debian(unittest.TestCase):
         self.assertIn('--rootfs debian-file', file_args)
         self.assertIn('--grow "no"', file_args)
 
+    def test_debian_tuner_defaults_to_vj26620_and_allows_override(self):
+        with tempfile.TemporaryDirectory() as name:
+            cache = Path(name) / "cache"
+            (cache / "tuner").mkdir(parents=True)
+            (cache / "tuner" / "bridge").touch()
+            env = dict(os.environ)
+            env.pop("ROOTFS", None)
+            env.pop("UPDATE", None)
+            env.pop("FIRMWARE_DIR", None)
+            env.pop("DEBIAN_CACHE", None)
+            def command(*args):
+                return subprocess.check_output(
+                    ["make", "-n", "image", f"DEBIAN_CACHE={cache}",
+                     "FIRMWARE_DIR=/firmware", *args], cwd=REPO, env=env, text=True)
+            default = command("ROOTFS=debian")
+            self.assertIn('/firmware/SWUpdateAll_WithCleanUp__XTI_VJ.2.66.20.ub', default)
+            self.assertIn('UPDATE to the vendor update image', command("ROOTFS=stock"))
+            self.assertIn('UPDATE to the vendor update image', command("ROOTFS=debian-file"))
+            self.assertIn('/my/old.ub', command("ROOTFS=debian", "UPDATE=/my/old.ub"))
+            self.assertNotIn('XTI_VJ.2.66.20.ub', command("ROOTFS=debian", "UPDATE=/my/old.ub"))
+            (cache / "tuner" / "bridge").unlink()
+            self.assertIn('UPDATE to the vendor update image', command("ROOTFS=debian"))
+
     def test_vj26620_build_requires_partitioned_debian_with_tuner(self):
         for profile in ("stock", "debian", "debian-file"):
             with self.subTest(profile=profile), tempfile.TemporaryDirectory() as tmp:

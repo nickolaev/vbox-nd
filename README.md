@@ -2,8 +2,8 @@
 
 [![Source checks](https://github.com/nickolaev/vbox-nd/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/nickolaev/vbox-nd/actions/workflows/check.yml)
 
-Build a bootable USB drive for the VBox XTi 34xx using the stock VJ 2.66
-kernel. The Debian profile turns a supported cable gateway into a DVB-C
+Build a bootable USB drive for the VBox XTi 34xx using a stock VJ 2.66 or
+VJ 2.66.20 kernel. The Debian profile turns a supported cable gateway into a DVB-C
 server with automatic channel discovery, a web interface, an M3U playlist
 and streaming over HTTPS or UDP. This independent project has been tested on one
 XTi 3452-21. Other variants may differ.
@@ -22,36 +22,55 @@ before writing a drive. A whole-disk write erases the destination.
 
 ## Bring your own firmware
 
-The repository contains build tools and source code. Obtain the full **VJ 2.66
-with device cleaning** update for the XTi 34xx from the [firmware guide](https://www.vboxcomm.eu/firmware/).
-See also [VBox support downloads](https://vboxcomm.com/support/guides/vbox-tv-gateway/)
-and the [manufacturer’s release notes](https://vboxcomm.com/release-note-vbox-tv-gateway/).
-Keep the file outside the checkout. The build reads it locally and rejects
-unrecognized SHA-256 digests. You do not need to flash the update to the device.
+Obtain the full **VJ 2.66.20 with device cleaning** update for XTi 34xx from
+the [UK firmware page](https://vboxcomm.co.uk/firmware/). The partitioned
+Debian TV build defaults to the file below after `make debian-tuner` creates
+the tuner bridge in the selected cache.
 
-```sh
-export UPDATE=/absolute/path/to/SWUpdateAll_WithCleanUp__XTI_VJ.2.66.ub
+```text
+~/.local/share/vbox-nd/firmware/SWUpdateAll_WithCleanUp__XTI_VJ.2.66.20.ub
 ```
 
-Expected SHA-256 is `6c6f9dfa9f63112e82bfa584555dcfa7e70163e03cb5b24693ae6c30ac624452`.
-This identifies the tested file. It does not authenticate the publisher.
-Generated images include vendor material. Keep them out of source releases.
-
-An experimental partitioned Debian tuner build can also use VJ 2.66.20.
-Obtain the XTi 34xx full cleanup image from the [UK firmware page](https://vboxcomm.co.uk/firmware/).
 Its expected SHA-256 is `7800b616b8bc1b5b2a86eca9036e7cf076d3cd799ce1cb603e0521700f8cf9bd`.
-Select the update only when building with the tuner bundle in the Debian cache.
+Place the downloaded file there, or set `FIRMWARE_DIR` to its containing
+directory. An explicit `UPDATE` path takes precedence, including an exported
+`UPDATE` from your environment. The firmware remains outside the checkout.
+The build checks its digest, which identifies the file but does not authenticate
+the publisher. Generated images contain vendor material. Keep them out of
+source releases. You do not need to flash the update to the device.
 
 ```sh
 make debian-tuner
-make docker-image ROOTFS=debian OUT=build/vj26620 UPDATE=/absolute/path/to/SWUpdateAll_WithCleanUp__XTI_VJ.2.66.20.ub
-make docker-verify OUT=build/vj26620
+make docker-image ROOTFS=debian OUT=build/vj26620
+make docker-verify ROOTFS=debian OUT=build/vj26620
 ```
 
-This uses the matched VJ 2.66.20 kernel, modules and tuner libraries on the
-USB image. The automatic NAND fallback still expects the established
-VJ 2.66 baseline. The bootloader replay (`docker-qemu`) currently covers
-VJ 2.66. The VJ 2.66.20 hardware capture and boot paths remain experimental.
+For the partitioned Debian tuner profile, VJ 2.66.20 is the reference firmware
+on the tested XTi 3452-21. It booted and passed tuner, playback and switching
+tests on that device. A 30-minute playback run reported 12 transport continuity
+events on two programmes and several brief frame-rate dips. The source of those
+events is unknown.
+
+VJ 2.66 is available from the [firmware guide](https://www.vboxcomm.eu/firmware/)
+with SHA-256 `6c6f9dfa9f63112e82bfa584555dcfa7e70163e03cb5b24693ae6c30ac624452`.
+Select it by passing its full update file as `UPDATE`. The builder
+checks the complete file digest and takes the matching kernel, modules and
+tuner libraries from that image. To build the supported VJ 2.66 Debian tuner
+profile using the same source and cache, use a separate output directory:
+
+```sh
+make docker-image ROOTFS=debian OUT=build/vj266 UPDATE=/absolute/path/to/SWUpdateAll_WithCleanUp__XTI_VJ.2.66.ub
+make docker-verify ROOTFS=debian OUT=build/vj266
+```
+
+Changing `UPDATE` selects the firmware for a new build. Switching a running
+device requires booting or installing the desired USB image, with its matching
+kernel and modules. Keep a verified recovery image of the existing installation.
+The stock and file-backed profiles use VJ 2.66. VJ 2.66.20 currently requires
+the partitioned Debian tuner profile and a freshly built tuner bridge. The
+stock, file-backed and plain Debian profiles still require an explicit `UPDATE`.
+automatic NAND fallback expects the established VJ 2.66 NAND baseline. The
+bootloader replay (`docker-qemu`) covers VJ 2.66.
 
 Project code is [GPL-2.0-or-later](LICENSING.md). See the [project history](HISTORY.md),
 [third-party references](RELEASE.md) and [contribution guide](CONTRIBUTING.md).
@@ -62,6 +81,9 @@ Use GNU Make, a POSIX shell and Docker with Linux containers. Run the
 commands from the repository root in an environment where Docker can
 bind-mount the checkout, firmware and output paths. The Docker engine
 can run in a VM. Keep the firmware outside the checkout.
+
+For the stock profile, export `UPDATE` with the full VJ 2.66 firmware path.
+Unset it before a Debian TV build to use the 2.66.20 default.
 
 Docker selects its default platform. The tools inside the container
 cross-compile for the VBox's SH4 processor. The first setup downloads
@@ -106,9 +128,8 @@ static SH4 compiler and QEMU user-mode emulator. Run
 ## Debian development image
 
 The default is `ROOTFS=stock`. Select `ROOTFS=debian` for Debian Ports
-sid on SH4, using the original VJ.2.66 kernel. No kernel compilation or
-installation to the VBox is involved. Start with Docker, GNU Make and the
-exported `UPDATE` path above. You can skip the stock build. Run setup once,
+sid on SH4. With the tuner bridge in the cache, this defaults to VJ 2.66.20.
+No kernel compilation or firmware flashing is involved. Run setup once,
 then build in a fresh output directory.
 
 ```sh
@@ -116,7 +137,6 @@ make debian-setup
 make debian-tuner  # omit for a plain Debian cache
 make docker-image ROOTFS=debian OUT=build-debian
 make docker-verify OUT=build-debian
-make docker-qemu OUT=build-debian
 ```
 
 The output is `build-debian/vbox-usb.img`. The tuner option persists in

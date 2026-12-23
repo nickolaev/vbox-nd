@@ -1,5 +1,4 @@
 PYTHON ?= python3
-UPDATE ?=
 OUT ?= build
 # Let Docker choose the builder architecture. Preserve the existing Make override.
 ifneq ($(strip $(DOCKER_PLATFORM)),)
@@ -11,6 +10,14 @@ ROOTFS_SIZE ?= 2G
 GROW_ROOTFS ?= $(if $(filter debian-file,$(ROOTFS)),no,yes)
 DEBIAN_CACHE ?= .debian-cache
 DEBIAN_TOOLKIT ?= standard
+# Firmware is supplied by the user and kept outside the source checkout.
+FIRMWARE_DIR ?= $(HOME)/.local/share/vbox-nd/firmware
+ifeq ($(ROOTFS),debian)
+ifneq ($(wildcard $(DEBIAN_CACHE)/tuner/bridge),)
+UPDATE ?= $(FIRMWARE_DIR)/SWUpdateAll_WithCleanUp__XTI_VJ.2.66.20.ub
+endif
+endif
+UPDATE ?=
 CACHE_DIR = $$(cd "$(DEBIAN_CACHE)" && pwd -P)
 ifneq ($(filter debian debian-file,$(ROOTFS)),)
 PROFILE_ARGS = --rootfs $(ROOTFS) --hostname "$(VBOX_HOSTNAME)" --size "$(ROOTFS_SIZE)" --grow "$(GROW_ROOTFS)"
@@ -33,6 +40,7 @@ extract:
 
 image:
 	@test -n "$(UPDATE)" || { echo "Set UPDATE to the vendor update image"; exit 1; }
+	@test -f "$(UPDATE)" || { echo "Firmware not found: $(UPDATE). Set UPDATE or FIRMWARE_DIR." >&2; exit 1; }
 	$(PYTHON) scripts/build.py "$(UPDATE)" "$(OUT)" $(PROFILE_ARGS) $(if $(CACHE_ARGS),--cache "$(DEBIAN_CACHE)")
 
 test:
@@ -44,6 +52,7 @@ docker-build:
 
 docker-image:
 	@test -n "$(UPDATE)" || { echo "Set UPDATE to the vendor update image"; exit 1; }
+	@test -f "$(UPDATE)" || { echo "Firmware not found: $(UPDATE). Set UPDATE or FIRMWARE_DIR." >&2; exit 1; }
 	mkdir -p "$(OUT)"
 	docker run --rm $(IMAGE_OPTIONS) --network none -v "$(CURDIR):/work:ro" -v "$$(cd "$$(dirname "$(UPDATE)")" && pwd -P)/$$(basename "$(UPDATE)"):/input/update.ub:ro" -v "$$(cd "$(OUT)" && pwd):/output" $(IMAGE_BUILDER) python3 scripts/build.py /input/update.ub /output $(PROFILE_ARGS) $(CACHE_ARGS)
 
