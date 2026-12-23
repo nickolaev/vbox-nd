@@ -8,13 +8,20 @@
 #define OK 0xff0000u
 extern unsigned stapp_main(void);
 static unsigned (*notify)(unsigned, unsigned);
-static uint32_t op[30];
-static unsigned stage, tuner, pid;
+static uint32_t op[2][30];
+static unsigned stage[2], pid[2], buffered_fixture[2];
+static unsigned write_pos[2];
 static struct {
     pthread_mutex_t mutex;
     uint32_t ready;
-    unsigned char slots[256][1320];
-} ring = {.mutex = PTHREAD_MUTEX_INITIALIZER};
+    unsigned char slots[1024 * 2636];
+} ring[2] = {{.mutex = PTHREAD_MUTEX_INITIALIZER}, {.mutex = PTHREAD_MUTEX_INITIALIZER}};
+
+static unsigned char *slot_at(unsigned tuner, unsigned index)
+{
+    assert(index < op[tuner][24]);
+    return ring[tuner].slots + index * op[tuner][23];
+}
 
 const char *STFRONTEND_GetRevision(void) { return "test-fe"; }
 const char *STPTI_GetRevision(void) { return "test-pti"; }
@@ -26,77 +33,199 @@ unsigned ADPTSE_SystemInit(void) { assert(!stapp_main()); return OK; }
 unsigned ADPTSE_QueryNumBoards(unsigned *n) { *n = 2; return OK; }
 unsigned ADPTSE_RegisterApp(unsigned i, void **callbacks, unsigned instance)
 {
-    assert(i <= 1 && instance == 1 && stage == 0);
-    tuner = i;
+    assert(i <= 1 && instance == 1 && stage[i] == 0);
     notify = callbacks[6];
-    stage = 1;
+    stage[i] = 1;
     return OK;
 }
 unsigned ADPTSE_SetTunerDVBC(unsigned i, unsigned *settings)
 {
     double rate;
     memcpy(&rate, settings + 1, sizeof(rate));
-    assert(stage == 1 && i == tuner && settings[0]);
-    if (settings[5] == 514000) {
-        assert(!i && rate == 6875 && settings[6] == 4);
-        pid = 33;
+    assert(i <= 1 && stage[i] == 1 && settings[0]);
+    buffered_fixture[i] = settings[5] == 602000 || settings[5] == 610000;
+    if (buffered_fixture[i]) {
+        assert(settings[5] == 602000 + i * 8000 && rate == 6900 && settings[6] == 6);
+    } else if (settings[5] == 514000) {
+        assert(rate == 6875 && settings[6] == 4);
+        pid[i] = 33;
     } else {
         assert(rate == 6900 && settings[6] == 6);
         /* No callback on an empty multiplex. Never reuse the previous lock. */
         if (!i && settings[5] == 506000) {
-            pid = 0;
+            pid[i] = 0;
             return OK;
         }
         assert(settings[5] == 498000);
-        pid = 17;
+        pid[i] = 17;
     }
     notify(i, 3);
     return OK;
 }
 unsigned ADPTSE_OpenStream(unsigned i, unsigned *cfg, unsigned **handle)
 {
-    assert(stage == 1 && i == tuner && pid && cfg[1] == (pid << 16) && cfg[13] == 2);
-    assert(cfg[14] == 256 && cfg[15] == 1316 && cfg[17]);
-    op[16] = (uintptr_t)ring.slots;
-    op[17] = (uintptr_t)&ring;
-    op[23] = sizeof(ring.slots[0]);
-    op[24] = 256;
-    *handle = op;
-    stage = 2;
+    assert(i <= 1 && stage[i] == 1);
+    if (buffered_fixture[i]) {
+        unsigned offset = i * 10;
+        assert(cfg[13] == 9);
+        uint16_t pids[24];
+        memcpy(pids, cfg + 1, sizeof pids);
+        assert(pids[0] == 0);
+        for (unsigned j = 0; j < 4; ++j) {
+            assert(pids[1 + j * 2] == 100 + offset + j);
+            assert(pids[2 + j * 2] == 200 + offset + j);
+        }
+    } else {
+        assert(pid[i] && cfg[1] == (pid[i] << 16) && cfg[13] == 2);
+    }
+    assert((cfg[14] == 256 || cfg[14] == 512 || cfg[14] == 1024) &&
+           (cfg[15] == 1316 || cfg[15] == 2632) && cfg[17]);
+    op[i][16] = (uintptr_t)ring[i].slots;
+    op[i][17] = (uintptr_t)&ring[i];
+    op[i][23] = cfg[15] + 4;
+    op[i][24] = cfg[14];
+    *handle = op[i];
+    stage[i] = 2;
     return OK;
 }
+/* A finite, self-contained TS fixture with four programmes per tuner. Each
+ * has its own PMT, PCR and complete random-access PES. This keeps the legacy
+ * sparse-ring fixture independent of the buffered protocol test. */
+static void publish_packet(unsigned tuner, unsigned pid, unsigned cc,
+                           const uint8_t *payload, unsigned length, int pcr)
+{
+    assert(length <= 182);
+    unsigned char *slot = slot_at(tuner, ring[tuner].ready++);
+    unsigned packet_length = 188;
+    memcpy(slot, &packet_length, 4);
+    uint8_t *packet = slot + 4;
+    memset(packet, 0xff, 188);
+    packet[0] = 0x47;
+    packet[1] = (pid >> 8) | (pcr ? 0 : 0x40);
+    packet[2] = pid;
+    packet[3] = (pcr ? 0x20 : 0x30) | cc;
+    packet[4] = 183 - length;
+    packet[5] = pcr ? 0x10 : 0;
+    if (pcr) memset(packet + 6, 0, 6);
+    else memcpy(packet + 188 - length, payload, length);
+}
+
+static void publish_pmt(unsigned tuner, unsigned sid, unsigned pmt, unsigned video, unsigned codec)
+{
+    uint8_t section[] = {0, 2, 0xb0, 18, sid >> 8, sid, 0xc1, 0, 0,
+                         0xe0 | (video >> 8), video, 0xf0, 0, codec,
+                         0xe0 | (video >> 8), video, 0xf0, 0, 0, 0, 0, 0};
+    uint32_t crc = UINT32_MAX;
+    for (unsigned j = 1; j < sizeof section - 4; ++j) {
+        crc ^= (uint32_t)section[j] << 24;
+        for (unsigned bit = 0; bit < 8; ++bit)
+            crc = (crc << 1) ^ ((crc & 0x80000000u) ? 0x04c11db7u : 0);
+    }
+    for (unsigned j = 0; j < 4; ++j) section[sizeof section - 4 + j] = crc >> (24 - 8 * j);
+    publish_packet(tuner, pmt, 0, section, sizeof section, 0);
+}
+
+static void publish_mux(unsigned tuner)
+{
+    static const uint8_t pat[] = {0};
+    static const uint8_t mpeg[] = {0,0,1,0xe0,0,0,0x80,0,0,
+                                  0,0,1,0xb3,'s','e','q',0,0,1,0,0,0x08};
+    static const uint8_t h264[] = {0,0,1,0xe0,0,0,0x80,0,0,
+                                  0,0,1,0x67,'s',0,0,1,0x68,'p',0,0,1,0x65,'k'};
+    static const uint8_t next[] = {0,0,1,0xe0,0,0,0x80,0,0,0,0,1,0x41,'n'};
+    ring[tuner].ready = 0;
+    publish_packet(tuner, 0, 0, pat, sizeof pat, 0);
+    for (unsigned j = 0; j < 4; ++j) {
+        unsigned sid = 10 + tuner * 10 + j;
+        unsigned pmt = 100 + tuner * 10 + j, video = pmt + 100;
+        publish_pmt(tuner, sid, pmt, video, j ? 27 : 2);
+        publish_packet(tuner, video, 0, NULL, 0, 1);
+        publish_packet(tuner, video, 0, j ? h264 : mpeg, j ? sizeof h264 : sizeof mpeg, 0);
+        publish_packet(tuner, video, 1, next, sizeof next, 0);
+    }
+}
+
 unsigned ADPTSE_StartCapture(unsigned i, void *h)
 {
-    assert(stage == 2 && i == tuner && h == op);
+    assert(i <= 1 && stage[i] == 2 && h == op[i]);
+    memset(ring[i].slots, 0, sizeof(ring[i].slots));
+    if (buffered_fixture[i]) {
+        publish_mux(i);
+        stage[i] = 3;
+        return OK;
+    }
+    if (op[i][24] > 256) {
+        /* Fill the larger ring, keeping the old sparse fixture for 256. */
+        for (unsigned j = 0; j < op[i][24]; j++) {
+            unsigned char *slot = slot_at(i, j);
+            unsigned len = op[i][23] - 4;
+            memcpy(slot, &len, 4);
+            for (unsigned off = 0; off < len; off += 188) {
+                slot[4 + off] = 0x47;
+                slot[6 + off] = (j || off) ? pid[i] : 0;
+            }
+        }
+        ring[i].ready = op[i][24];
+        write_pos[i] = 0;
+        stage[i] = 3;
+        return OK;
+    }
     /* A sparse filter can publish an empty slot before the next packet. */
     for (unsigned j = 0; j < 2; j++) {
-        unsigned char *slot = ring.slots[j + 1];
+        unsigned char *slot = slot_at(i, j + 1);
         unsigned len = 188;
         memcpy(slot, &len, 4);
         slot[4] = j && getenv("BAD_SYNC") ? 0 : 0x47;
-        slot[6] = j ? pid : 0;
+        slot[6] = j ? pid[i] : 0;
     }
-    ring.ready = 3;
-    stage = 3;
+    ring[i].ready = 3;
+    stage[i] = 3;
     return OK;
+}
+/* Simulate new vendor arrivals reusing slots released during a partial drain.
+ * The bridge's consumer runs this callback at a deterministic batch boundary. */
+void MockAppend(unsigned i, unsigned count)
+{
+    assert(i <= 1 && stage[i] == 3 && op[i][24] > 256);
+    pthread_mutex_lock(&ring[i].mutex);
+    assert(count <= op[i][24] - ring[i].ready);
+    for (unsigned j = 0; j < count; j++) {
+        unsigned char *slot = slot_at(i, write_pos[i]);
+        unsigned len = op[i][23] - 4;
+        memcpy(slot, &len, 4);
+        for (unsigned off = 0; off < len; off += 188) {
+            slot[4 + off] = 0x47;
+            slot[6 + off] = pid[i];
+        }
+        if (++write_pos[i] == op[i][24]) write_pos[i] = 0;
+    }
+    ring[i].ready += count;
+    pthread_mutex_unlock(&ring[i].mutex);
+}
+/* Corrupt the last TS packet of the specified slot to ensure validation
+ * covers the complete larger payload before invoking the consumer. */
+void MockCorrupt(unsigned i, unsigned index)
+{
+    assert(i <= 1 && stage[i] == 3 && op[i][24] > 256);
+    slot_at(i, index)[op[i][23] - 188] = 0;
 }
 unsigned ADPTSE_StopCapture(unsigned i, void *h)
 {
-    assert(stage == 3 && i == tuner && h == op);
-    assert(getenv("BAD_SYNC") || !ring.ready);
-    stage = 2;
+    assert(i <= 1 && stage[i] == 3 && h == op[i]);
+    assert(getenv("BAD_SYNC") || !ring[i].ready);
+    stage[i] = 2;
     return OK;
 }
 unsigned ADPTSE_CloseStream(unsigned i, void *h)
 {
-    assert(stage == 2 && i == tuner && h == op);
-    stage = 1;
+    assert(i <= 1 && stage[i] == 2 && h == op[i]);
+    stage[i] = 1;
     return OK;
 }
 unsigned ADPTSE_UnRegisterApp(unsigned i)
 {
-    assert(stage == 1 && i == tuner);
-    stage = 0;
+    assert(i <= 1 && stage[i] == 1);
+    stage[i] = 0;
     return OK;
 }
-unsigned ADPTSE_SystemDeInit(void) { assert(!stage); return OK; }
+unsigned ADPTSE_SystemDeInit(void) { assert(!stage[0] && !stage[1]); return OK; }

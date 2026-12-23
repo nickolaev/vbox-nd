@@ -94,9 +94,75 @@ VLC may still need stream metadata, a decodable picture and playback buffering
 after the tuner locks. UDP can keep one listening port
 open while the logged-in browser changes the channel.
 
+The service has a dedicated OpenSSL TLS configuration that prefers ChaCha20
+for TLS 1.3 when the client supports it. The physical SH4 benchmark found
+software ChaCha20-Poly1305 substantially faster than AES-GCM. The service
+retains both AES-GCM suites, the existing TLS minimum version, certificate
+verification and authentication.
+
+#### Experimental warm HTTPS programmes
+
+The compiled bridge can keep selected programmes ready on one or both DVB-C
+tuners. It filters packets in SH4 code, retains a bounded transport history,
+and starts a new VLC response with PAT, PMT, PCR and a recent MPEG-2 I-picture
+or H.264 IDR access point. Each programme uses up to 8 MiB of packet history.
+An access point older than 3.5 seconds, a continuity gap or an overwritten
+buffer invalidates the cached start. VLC starts slightly behind the broadcast
+live edge when replaying the cached access point.
+An active stream continues through ordinary transport continuity gaps so the
+decoder can recover. A new viewer waits for a fresh validated access point.
+
+The feature is opt-in. An administrator can create
+`/var/lib/vbox-tv/buffered-channels.json` with the selected catalogue keys
+and restart the TV service. The following configuration was tested on the
+physical VBox.
+
+```json
+[
+  ["306000/2001", "306000/2002", "306000/2003", "306000/2006"],
+  ["482000/2902", "482000/2903", "482000/2905", "482000/2906"]
+]
+```
+
+Each inner list selects one multiplex and up to four MPEG-2 or AVC programmes.
+The lists must use different multiplexes and each must fit the hardware
+limit of 24 distinct PIDs. The tested groups use 15 and 17 PIDs, including
+two HD programmes. Eight programme caches require up to 64 MiB of packet
+history. Invalid or missing configuration keeps the normal
+single-tuner mode. A rescan reloads the selection against the new catalogue.
+
+The first HTTPS request for a selected programme starts the configured
+captures. Subsequent requests can use their retained access points.
+Unselected programmes, browser-normalized playback and UDP use the ordinary
+capture path. Leaving the warm groups or waiting for the normal idle
+shutdown requires acquiring and filling the caches again. Authentication
+and the single-viewer lease still apply. The mode uses one SDK process with
+independently drained rings, and all tuner control operations occur on its
+main thread.
+
+Each buffered tuner uses 512 capture slots of 14 transport packets (2,632
+payload bytes per slot). The two rings use approximately 2.6 MiB together.
+The bridge alternates tuner order, consumes at most 16 slots per pass and
+returns capacity to the producer in batches of eight. It polls immediately
+if either ring has pending slots, or waits up to six milliseconds otherwise.
+Steady-state output coalesces small writes for up to 16 milliseconds to
+reduce TLS overhead. The extra replay history accommodates temporary
+reader delays during HD startup. Capture statistics, continuity gaps and
+reader backlog are logged when the bridge closes its captures. The ordinary
+capture path retains its original slot size and count.
+
+An installed-service stability test of the above selection captured 4.08 GB
+across both tuners over approximately ten minutes. Three 150-second HD
+playback sessions completed without interruption. All 120 warm VLC switches
+produced a visible frame (265 ms median, 472 ms p95, 1,035 ms maximum).
+Neither ring reached capacity and no programme reader overran its history.
+The bridge recorded one continuity gap on service 2002; the other seven
+programmes had zero gaps. Median device CPU utilization was 75.3%, with
+at least 225 MiB of free RAM and no swap use during the test.
+
 Rebuild the bridge with `make debian-tuner` using the image's Debian cache
-when updating the gateway from a version that predates `bridge live`.
-The new gateway and bridge need to be installed together.
+when updating the gateway from a version that predates `bridge buffered`.
+The new gateway and bridge need to be installed together for this mode.
 
 ## Scans and device controls
 

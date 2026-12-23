@@ -23,6 +23,7 @@ static unsigned number(const char *s, unsigned limit)
 static int parse(int argc, char **argv, struct request *req)
 {
     if (argc == 2 && !strcmp(argv[1], "live")) { req->live = 1; return 1; }
+    if (argc == 2 && !strcmp(argv[1], "buffered")) { req->live = 2; return 1; }
     if (argc == 2 && (!strcmp(argv[1], "probe") || !strcmp(argv[1], "boards"))) return 1;
     if (argc >= 6 && argc <= 29 && !strcmp(argv[1], "capture")) {
         req->seconds = number(argv[4], 60);
@@ -53,7 +54,7 @@ int main(int argc, char **argv)
         return 2;
     }
     if (!parse(argc, argv, &req)) {
-        fprintf(stderr, "usage: bridge probe | boards | live | tune TUNER KHZ | capture TUNER KHZ SECONDS PID [PID ...]\n");
+        fprintf(stderr, "usage: bridge probe | boards | live | buffered | tune TUNER KHZ | capture TUNER KHZ SECONDS PID [PID ...]\n");
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);

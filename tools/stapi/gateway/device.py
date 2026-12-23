@@ -1,4 +1,5 @@
 """Device actions and status. First boot and manual rescan share one job."""
+import json
 import os
 from pathlib import Path
 import socket
@@ -8,6 +9,8 @@ import tempfile
 import threading
 
 from . import RUNTIME, catalogue
+from .buffered import BufferedBridge, MAX_PROGRAMMES
+from .live import LiveBridge
 from .tuner import Tuner, terminate
 
 
@@ -15,10 +18,27 @@ class Device:
     def __init__(self, state):
         self.state = state
         self.path = state / "services.jsonl"
-        self.tuner = Tuner()
         self.channels = catalogue.load_channels(self.path)
+        self.tuner = Tuner(self._bridge())
         self.status = state / "scan.status"
         self.complete = state / "first-scan.complete"
+
+    def _bridge(self):
+        # Experimental administrator-selected programmes. A missing or
+        # stale selection leaves the established single-tuner path available.
+        config = self.state / "buffered-channels.json"
+        try:
+            groups = json.loads(config.read_text())
+            if (not isinstance(groups, list) or not 1 <= len(groups) <= 2 or
+                    any(not isinstance(group, list) or not 1 <= len(group) <= MAX_PROGRAMMES
+                        or any(not isinstance(key, str) for key in group) for group in groups)):
+                raise ValueError("expected one or two groups of channel keys")
+            return BufferedBridge([[self.channels[key] for key in group] for group in groups])
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            print(f"Buffered channel configuration ignored: {exc}", file=sys.stderr)
+        return LiveBridge()
 
     def start(self, kind, action, owner=""):
         lease = self.tuner.acquire(kind, owner)
@@ -63,6 +83,7 @@ class Device:
                 pending.seek(0)
                 usable = catalogue.publish(pending, self.path, process.returncode == 0)
                 self.channels = catalogue.load_channels(self.path)
+                self.tuner.bridge = self._bridge()
                 if usable or process.returncode == 0:
                     self.complete.touch()
                 result = "complete" if process.returncode == 0 else "partial"

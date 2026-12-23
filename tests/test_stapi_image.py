@@ -33,6 +33,9 @@ class TunerImage(unittest.TestCase):
             self.assertEqual((state / "services.jsonl").read_bytes(), b"")
             self.assertFalse((state / "first-scan.complete").exists())
             self.assertTrue((runtime / "start").stat().st_mode & 0o111)
+            self.assertTrue((runtime / "tls.cnf").is_file())
+            self.assertIn("OPENSSL_CONF=/usr/local/lib/vbox-tv/tls.cnf",
+                          (runtime / "start").read_text())
             self.assertTrue((runtime / "gateway/browser_ts.py").is_file())
             self.assertEqual(state.stat().st_mode & 0o777, 0o700)
             self.assertFalse((state / "gateway.pem").exists())

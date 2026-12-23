@@ -11,6 +11,7 @@ import threading
 import time
 
 from .live import LiveBridge
+from .buffered import BufferedBridge
 
 IDLE_SECONDS = 10
 
@@ -35,12 +36,12 @@ class Lease:
 
 
 class Tuner:
-    def __init__(self):
+    def __init__(self, bridge=None):
         self.condition = threading.Condition()
         self.current = None
         self.pending = None
         self.closed = False
-        self.bridge = LiveBridge()
+        self.bridge = bridge if bridge is not None else LiveBridge()
         self.idle_timer = None
 
     def _expire(self):
@@ -136,9 +137,15 @@ def packets(lease, row, normalizer=None, connection=None):
     pids = normalizer.pids if normalizer else row["pids"]
     if lease.stop.is_set():
         return
-    channel = lease.bridge.open(row, pids)
+    if isinstance(lease.bridge, BufferedBridge) and (normalizer is not None or lease.kind != "stream"):
+        # Keep browser normalization and continuous UDP on their established
+        # live capture path. The historical burst is intended for VLC HTTPS.
+        channel = lease.bridge.open_uncached(row, pids)
+    else:
+        channel = lease.bridge.open(row, pids)
     try:
         pending = b""
+        received = False
         deadline = time.monotonic() + 40
         readers = [channel]
         if connection is not None:
@@ -153,9 +160,24 @@ def packets(lease, row, normalizer=None, connection=None):
                 return
             if not ready:
                 continue
-            block = channel.recv(188 * 32)
+            # Unix stream reads return available data promptly. A larger
+            # maximum also lets a warm-cache burst use fewer TLS writes.
+            block = channel.recv(188 * 128)
             if not block:
+                # If an experimental cached capture cannot produce even its
+                # first access point, retry via the ordinary single tuner.
+                # Never splice a new tune into a response already started.
+                if (not received and not lease.stop.is_set()
+                        and isinstance(lease.bridge, BufferedBridge)
+                        and lease.bridge.mode == "buffered"):
+                    channel.close()
+                    channel = lease.bridge.open_uncached(row, pids)
+                    readers[0] = channel
+                    pending = b""
+                    deadline = time.monotonic() + 40
+                    continue
                 return
+            received = True
             data = pending + block
             size = len(data) // 188 * 188
             pending = data[size:]

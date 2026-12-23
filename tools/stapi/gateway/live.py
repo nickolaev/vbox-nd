@@ -13,6 +13,37 @@ class LiveBridge:
     def __init__(self):
         self.process = None
         self.control = None
+        self.mode = None
+
+    def _start(self, mode):
+        if (self.control is not None and self.mode == mode
+                and not select.select([self.control], [], [], 0)[0]):
+            return False
+        self.close()
+        control, child = socket.socketpair()
+        try:
+            control.settimeout(2)
+            with child:
+                self.process = subprocess.Popen([str(RUNTIME / "run"), mode],
+                                                stdin=child, start_new_session=True)
+        except BaseException:
+            control.close()
+            raise
+        self.control = control
+        self.mode = mode
+        return True
+
+    def _channel(self, tag, header):
+        client, endpoint = socket.socketpair()
+        try:
+            with endpoint:
+                client.sendall(header)
+                socket.send_fds(self.control, [tag], [endpoint.fileno()])
+            return client
+        except BaseException:
+            client.close()
+            self.close()
+            raise
 
     def open(self, row, pids):
         if not 1 <= len(pids) <= 24:
@@ -22,28 +53,8 @@ class LiveBridge:
                              row.get("symbol_rate", 6900), len(pids), *pids, *([0] * (24 - len(pids))))
         # The control socket is write-only. Readability means EOF, possibly
         # several seconds before the failed process finishes SDK teardown.
-        if self.control is None or select.select([self.control], [], [], 0)[0]:
-            self.close()
-            control, child = socket.socketpair()
-            try:
-                control.settimeout(2)
-                with child:
-                    self.process = subprocess.Popen([str(RUNTIME / "run"), "live"],
-                                                    stdin=child, start_new_session=True)
-            except BaseException:
-                control.close()
-                raise
-            self.control = control
-        client, endpoint = socket.socketpair()
-        try:
-            with endpoint:
-                client.sendall(header)
-                socket.send_fds(self.control, [b"T"], [endpoint.fileno()])
-            return client
-        except BaseException:
-            client.close()
-            self.close()
-            raise
+        self._start("live")
+        return self._channel(b"T", header)
 
     def close(self):
         if self.process is None:
@@ -55,4 +66,4 @@ class LiveBridge:
         except subprocess.TimeoutExpired:
             self.process.kill()
             self.process.wait()
-        self.process = self.control = None
+        self.process = self.control = self.mode = None

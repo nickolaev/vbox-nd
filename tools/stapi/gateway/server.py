@@ -45,6 +45,7 @@ class Server(ThreadingHTTPServer):
     def process_request_thread(self, request, address):
         try:
             request.settimeout(10)
+            request.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             # Do the TLS handshake off the accept loop.
             with self.tls.wrap_socket(request, server_side=True) as secure:
                 self.finish_request(secure, address)

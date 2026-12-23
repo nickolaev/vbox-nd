@@ -94,7 +94,7 @@ int run_sdk(FILE *out, struct request *req, int probe)
     rc = sdk_result || stopping ? 1 : query(&count);
     if (rc == OK && (req->khz || req->live)) {
         if (count != 2 || tuners() != 2 || type() != 0x3452 ||
-            (req->live ? live(lib) : tune(lib, out, req))) rc = 1;
+            (req->live == 2 ? buffered(lib) : req->live ? live(lib) : tune(lib, out, req))) rc = 1;
     } else if (rc == OK)
         fprintf(out, "{\"boards\":%u,\"board_type\":\"%04x\",\"tuners\":%u}\n",
                 count, type(), tuners());

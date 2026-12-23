@@ -5,6 +5,8 @@ if [ "${1:-}" = --guest ]; then
     run() {
         live=no
         if [ "$1" = live ]; then live=yes; fi
+        buffered=no
+        if [ "$1" = buffered ]; then buffered=yes; fi
         if [ -f ./lib/ld-linux.so.2 ]; then
             set -- qemu-sh4-static ./lib/ld-linux.so.2 --library-path ./lib ./bridge "$@"
         else
@@ -12,6 +14,8 @@ if [ "${1:-}" = --guest ]; then
         fi
         if [ "$live" = yes ]; then
             python3 /src/check_live.py "$@"
+        elif [ "$buffered" = yes ]; then
+            python3 /src/check_buffered.py "$@"
         else
             timeout --preserve-status -k 2 "${limit:-8}" "$@"
         fi
@@ -37,6 +41,12 @@ if [ "${1:-}" = --guest ]; then
     grep -qx 'term 0xff0000' shutdown
     run tune 1 498000 >/dev/null
     run live
+    run buffered
+    if [ -f ./lib/ld-linux.so.2 ]; then
+        timeout -k 2 8 qemu-sh4-static ./lib/ld-linux.so.2 --library-path ./lib ./check_tuner_lifecycle
+    else
+        timeout -k 2 8 qemu-sh4 -L /usr/sh4-linux-gnu ./check_tuner_lifecycle
+    fi
     echo PASS
     exit 0
 fi
@@ -50,6 +60,9 @@ guest() {
         -v "$PWD/tools/stapi:/src:ro" -v "$scratch:/test" -w /test "$@"
 }
 guest vbox-nd-qemu:local make -C /src OUT=/test mock
+guest vbox-nd-qemu:local sh4-linux-gnu-gcc -std=gnu11 -Wall -Wextra -Werror \
+    -rdynamic /src/check_tuner_lifecycle.c tuner.o capture.o -ldl -pthread \
+    -o check_tuner_lifecycle
 if [ ! -f "$cache" ]; then
     echo "Missing $cache. Testing with the cross-toolchain runtime only." >&2
     guest vbox-nd-qemu:local sh /src/check.sh --guest

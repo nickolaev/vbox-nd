@@ -27,7 +27,7 @@ def install(original, root, bridge):
     table.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(runtime / "DvbcChannelTable.lst", table)
     (root / "etc/config/aba2030").mkdir(parents=True, exist_ok=True)
-    for name in ("run", "start", "stock.sha256"):
+    for name in ("run", "start", "stock.sha256", "tls.cnf"):
         shutil.copyfile(TOOLS / name, runtime / name)
     for name in ("run", "start"):
         (runtime / name).chmod(0o755)
