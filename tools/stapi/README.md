@@ -47,12 +47,22 @@ for local account and tuner access. Keep it on a trusted LAN.
 | Use case | How to play |
 | --- | --- |
 | Browser | Select a channel. Switching cancels the previous capture from this session, including while it is tuning. |
-| VLC over TCP | Download `/playlist.m3u` or copy the HTTPS stream link. Verify the certificate and enter `admin` and the changed password when prompted. The playlist uses the configured hostname and contains no credentials. |
+| VLC over HTTPS | On the same computer, open **Fast VLC login** and choose **Create VLC password**. Open the downloaded playlist or HTTPS stream link in VLC. Verify the certificate and enter `vlc` and the temporary password. |
 | VLC over UDP | On the same computer, open `vlc udp://@:1234`. Select a channel and press **Send via UDP**. To switch, select another channel and press **Send via UDP** again. Use **Stop UDP stream** when done. |
 
-HTTPS carries MPEG-TS over reliable TCP and uses HTTP Basic authentication
-for external players on the playlist and original streams only. Raw TCP would
-need a separate way to choose the channel and authorize the connection.
+HTTPS carries MPEG-TS over TCP. VLC sends HTTP Basic credentials on each
+request. The playlist contains no credentials. The temporary password is a
+random 256-bit value valid only for the playlist and original streams, from
+the IP address that requested it. Avoid saving it in VLC. Creating another
+one in the same web session replaces it. Signing out, session expiry, account
+changes and gateway restarts revoke it. Active streams recheck it every five
+seconds. **Hide** only clears the displayed value.
+
+The existing `admin` login still works in VLC. It runs the system password
+check for every channel, which takes longer on the SH4. Fast VLC login checks
+the temporary credential and current account state without caching a verifier
+of the admin password.
+
 [UDP unicast](https://docs.videolan.me/vlc-user/desktop/3.0/en/advanced/streaming/stream_over_udp.html)
 keeps the VLC listener open across switches. It sends up to seven TS packets
 per datagram, without encryption or retransmission. The destination is always
@@ -78,8 +88,10 @@ The vendor SDK takes about four to five seconds to shut down on the VBox.
 The gateway keeps it initialized between switches and starts shutdown after
 ten seconds without a viewer. A scan, restart or service shutdown also
 closes the bridge and waits for the hardware lock to be released. The next
-cold start includes the firmware checks and SDK initialization. External
-HTTPS players authenticate each request. UDP can keep one listening port
+cold start includes the firmware checks and SDK initialization. Measure time
+to the first transport packet separately from time to the first picture.
+VLC may still need stream metadata, a decodable picture and playback buffering
+after the tuner locks. UDP can keep one listening port
 open while the logged-in browser changes the channel.
 
 Rebuild the bridge with `make debian-tuner` using the image's Debian cache

@@ -105,17 +105,19 @@ class Handler(BaseHTTPRequestHandler):
         if scheme.lower() == "basic":
             try:
                 user, _, password = base64.b64decode(value, validate=True).decode().partition(":")
-                if user == "admin":
+                if user == "vlc":
+                    owner = self.server.auth.vlc_owner(self.client_address[0], password)
+                    if owner:
+                        return owner, password
+                elif user == "admin":
                     result, _ = self.server.auth.login(self.client_address[0], password, session=False)
                     if result == 200:
-                        return True
+                        return "", None
                     if result == 429:
-                        self.respond(429)
-                        return False
+                        return self.respond(429)
             except ValueError:
                 pass
         self.respond(401, headers=[("WWW-Authenticate", 'Basic realm="VBox TV", charset="UTF-8"')])
-        return False
 
     def do_GET(self):
         path = self.path.partition("?")[0]
@@ -125,12 +127,14 @@ class Handler(BaseHTTPRequestHandler):
         authenticated = self.server.auth.valid(token)
         if path == "/":
             return self.asset("index.html" if authenticated else "login.html")
+        vlc_password = None
         if not authenticated:
             if path != "/playlist.m3u" and not path.startswith("/stream/"):
                 return self.respond(401)
-            if not self.external_login():
+            grant = self.external_login()
+            if grant is None:
                 return
-            token = ""
+            token, vlc_password = grant
         name = path[1:]
         if name in ASSETS or DECODER.fullmatch(name):
             return self.asset(name)
@@ -147,10 +151,10 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith(("/stream/", "/browser/")):
             row = device.channels.get(path.split("/", 2)[2])
             if row:
-                return self.stream(row, path.startswith("/browser/"), token)
+                return self.stream(row, path.startswith("/browser/"), token, vlc_password)
         self.send_error(404)
 
-    def stream(self, row, browser, token):
+    def stream(self, row, browser, token, vlc_password):
         try:
             normalizer = BrowserTS(row) if browser else None
         except (KeyError, TypeError, ValueError):
@@ -166,7 +170,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             for data in stream:
                 if token and time.monotonic() >= check_at:
-                    if not self.server.auth.valid(token):
+                    auth = self.server.auth
+                    if vlc_password is not None:
+                        if auth.vlc_owner(self.client_address[0], vlc_password) != token:
+                            return
+                    elif not auth.valid(token):
                         return
                     check_at = time.monotonic() + 5
                 if not started:
@@ -227,6 +235,11 @@ class Handler(BaseHTTPRequestHandler):
             if code != 200:
                 return self.respond(code)
             return self.respond(200, b"{}", headers=[("Set-Cookie", f"{COOKIE}={token}; {FLAGS}; Max-Age={LIFETIME}")])
+        if self.path == "/api/vlc" and not data:
+            password = auth.issue_vlc(token, self.client_address[0])
+            if password is None:
+                return self.respond(401)
+            return self.respond(200, json.dumps({"password": password}).encode())
         if self.path == "/api/logout" and not data:
             auth.logout(token)
             device.tuner.cancel(token)

@@ -119,6 +119,33 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(self.request(STREAM, Authorization=self.basic()), (200, bytes(188)))
         self.assertIsNone(self.device.tuner.current)
 
+    def test_vlc_password_grants_only_playlist_and_stream_until_logout(self):
+        self.assertEqual(self.request("/api/vlc", {})[0], 401)
+        self.login()
+        self.assertEqual(self.request("/api/vlc", {}, Origin="https://other")[0], 403)
+        status, body = self.request("/api/vlc", {})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.headers["Cache-Control"], "no-store")
+        password = json.loads(body)["password"]
+        cookie, self.cookie = self.cookie, ""
+        basic = "Basic " + base64.b64encode(("vlc:" + password).encode()).decode()
+        with patch.object(tuner, "packets", side_effect=lambda *_: (p for p in [bytes(188)])), \
+                patch.object(auth, "matches") as verify:
+            status, playlist = self.request("/playlist.m3u", Authorization=basic)
+            self.assertEqual(status, 200)
+            self.assertNotIn(password.encode(), playlist)
+            self.assertIsNone(self.headers.get("Set-Cookie"))
+            self.assertEqual(self.request(STREAM, Authorization=basic), (200, bytes(188)))
+            self.assertEqual(self.request(STREAM)[0], 401)
+            self.assertEqual(self.request(STREAM, Authorization=basic[:-4])[0], 401)
+            for path in ("/api/status", "/channels.json", "/browser/482000/2"):
+                self.assertEqual(self.request(path, Authorization=basic)[0], 401)
+            for path in ("/api/vlc", "/api/scan", "/api/udp"):
+                self.assertEqual(self.request(path, {}, Authorization=basic)[0], 401)
+            self.assertEqual(self.request("/api/logout", {}, Cookie=cookie)[0], 200)
+            self.assertEqual(self.request(STREAM, Authorization=basic)[0], 401)
+            verify.assert_not_called()
+
     def test_switch_while_previous_capture_is_stalled(self):
         self.login()
         self.device.channels["490000/4"] = dict(ROW, frequency_khz=490000, service_id=4)

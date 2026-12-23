@@ -12,7 +12,17 @@
   <section class="hero"><div><p class="eyebrow">YOUR TV GATEWAY</p><h1>Television, in one place.</h1><p class="intro">Browse your channels, check your device, and get back to watching.</p></div><div class="hero-card"><span class="hero-icon">◈</span><div><span class="label">CHANNEL LIBRARY</span><strong id="channel-count">—</strong><span>channels available</span></div></div></section>
   <div class="layout">
     <section class="panel library" aria-labelledby="channels-title">
-      <div class="section-head"><div><p class="eyebrow">LIVE TELEVISION</p><h2 id="channels-title">Channels</h2><p class="muted">For HTTPS streams and playlists in VLC, sign in as admin with your updated password.</p></div><a class="button secondary" href="/playlist.m3u">↓ <span>Download playlist</span></a></div>
+      <div class="section-head"><div><p class="eyebrow">LIVE TELEVISION</p><h2 id="channels-title">Channels</h2><p class="muted">Use a temporary VLC password for faster HTTPS switching, or sign in as <code>admin</code> with your updated password.</p></div><a class="button secondary" href="/playlist.m3u" aria-label="Download playlist">↓ <span>Download playlist</span></a></div>
+      <details id="vlc-login">
+        <summary>Fast VLC login</summary>
+        <p>On this device, open the playlist or HTTPS link in VLC. Enter <code>vlc</code> as the username and paste the temporary password. It expires when your web session ends. Creating a new one replaces the previous one.</p>
+        <button id="vlc-create" type="button" class="button secondary">Create VLC password</button>
+        <span id="vlc-message" role="status"></span>
+        <div id="vlc-result" hidden>
+          <input id="vlc-password" aria-label="Temporary VLC password" readonly autocomplete="off" spellcheck="false">
+          <button id="vlc-hide" type="button" class="button secondary">Hide</button>
+        </div>
+      </details>
       <label class="search"><span aria-hidden="true">⌕</span><span class="sr-only">Search channels</span><input id="search" type="search" placeholder="Search channels" autocomplete="off"><kbd>/</kbd></label>
       <label class="browser-filter"><input id="browser-compatible" type="checkbox"> Browser-compatible only</label>
       <label class="browser-filter"><input id="no-autoplay" type="checkbox"> Select without playing in the browser</label>
@@ -20,7 +30,7 @@
       <div id="channels" class="channels" aria-live="polite"></div>
     </section>
     <aside class="side">
-      <section class="panel now-playing"><p class="eyebrow">NOW PLAYING</p><div id="watch-empty" class="watch-empty"><div class="play-icon">▶</div><h2>Pick a channel</h2><p>Select a channel from the list to start watching.</p></div><div id="watch" hidden><div class="watch-info"><span class="live">● LIVE</span><h2 id="watch-name"></h2><p id="watch-detail" class="muted"></p></div><video id="video" controls playsinline></video><div id="software-video" hidden></div><button id="stop-playback" class="button secondary wide" type="button" hidden>Stop playback</button><p id="playback-note" class="muted small"></p><a id="open-stream" class="button primary wide" href="#">Open stream</a><p class="small muted">Copy the HTTPS stream link into VLC and sign in as admin with your updated password.</p>
+      <section class="panel now-playing"><p class="eyebrow">NOW PLAYING</p><div id="watch-empty" class="watch-empty"><div class="play-icon">▶</div><h2>Pick a channel</h2><p>Select a channel from the list to start watching.</p></div><div id="watch" hidden><div class="watch-info"><span class="live">● LIVE</span><h2 id="watch-name"></h2><p id="watch-detail" class="muted"></p></div><video id="video" controls playsinline></video><div id="software-video" hidden></div><button id="stop-playback" class="button secondary wide" type="button" hidden>Stop playback</button><p id="playback-note" class="muted small"></p><a id="open-stream" class="button primary wide" href="#">Open stream</a><p class="small muted">Copy the HTTPS link into VLC. Use Fast VLC login or your admin credentials.</p>
         <div class="udp">
           <strong>Send to VLC on this device</strong>
           <p class="small muted">In VLC, open the network stream <code id="udp-url">udp://@:1234</code> first. UDP is unencrypted and replaces browser playback.</p>

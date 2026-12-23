@@ -84,7 +84,41 @@ async function action(path, label, payload = {}, message = $("action-message")) 
     message.textContent = e.message;
   }
 }
+function clearVlcPassword() {
+  $("vlc-password").value = "";
+  $("vlc-result").hidden = true;
+  $("vlc-message").textContent = "";
+}
+$("vlc-create").addEventListener("click", async () => {
+  clearVlcPassword();
+  $("vlc-create").disabled = true;
+  try {
+    const response = await request("/api/vlc", {
+      method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"
+    });
+    if (!response.ok) throw new Error();
+    const {password} = await response.json();
+    if (!$("vlc-login").open) return;
+    $("vlc-password").value = password;
+    $("vlc-result").hidden = false;
+    $("vlc-password").focus();
+    $("vlc-password").select();
+    $("vlc-message").textContent = "Copy the selected password into VLC.";
+  } catch (_) {
+    $("vlc-message").textContent = "Could not create a VLC password. Try again.";
+  } finally {
+    $("vlc-create").disabled = false;
+  }
+});
+$("vlc-hide").addEventListener("click", () => {
+  clearVlcPassword();
+  $("vlc-create").focus();
+});
+$("vlc-login").addEventListener("toggle", () => {
+  if (!$("vlc-login").open) clearVlcPassword();
+});
 $("logout").addEventListener("click", () => {
+  clearVlcPassword();
   stopPlayback();
   return action("/api/logout", "Sign out");
 });
@@ -111,7 +145,11 @@ $("udp-stop").addEventListener("click", () => action("/api/udp/stop", "Stop UDP"
 $("search").addEventListener("input", render);
 $("browser-compatible").addEventListener("change", render);
 $("stop-playback").addEventListener("click", () => stopPlayback());
-window.addEventListener("pagehide", () => stopPlayback());
+window.addEventListener("pagehide", () => {
+  $("vlc-login").open = false;
+  clearVlcPassword();
+  stopPlayback();
+});
 $("scan").addEventListener("click", () => action("/api/scan", "Channel scan"));
 $("reboot").addEventListener("click", () => {
   if (local && confirm("Restart the VBox? Playback and device access will be interrupted until it returns.")) {

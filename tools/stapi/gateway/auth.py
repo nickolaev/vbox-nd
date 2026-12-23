@@ -1,5 +1,7 @@
 """Authenticate the image's single local account and issue revocable sessions."""
 import ctypes
+from dataclasses import dataclass
+import hashlib
 import hmac
 from pathlib import Path
 import secrets
@@ -55,6 +57,14 @@ def password_bytes(value):
         return b""
 
 
+@dataclass
+class Session:
+    expires: float
+    state: tuple
+    vlc_peer: str = ""
+    vlc_digest: bytes = b""
+
+
 class Auth:
     def __init__(self):
         self.sessions = {}
@@ -95,16 +105,40 @@ class Auth:
             with self.lock:
                 while len(self.sessions) >= 16:
                     self.sessions.pop(next(iter(self.sessions)))
-                self.sessions[token] = (now + LIFETIME, state)
+                self.sessions[token] = Session(now + LIFETIME, state)
             return 200, token
+
+    def _session(self, token):
+        # Caller holds lock. Both web and VLC check the current shadow state.
+        item = self.sessions.get(token)
+        if item and item.expires > time.monotonic() and item.state == account():
+            return item
+        self.sessions.pop(token, None)
+        return None
 
     def valid(self, token):
         with self.lock:
-            item = self.sessions.get(token)
-            if item and item[0] > time.monotonic() and item[1] == account():
-                return True
-            self.sessions.pop(token, None)
-            return False
+            return self._session(token) is not None
+
+    def issue_vlc(self, token, peer):
+        with self.lock:
+            item = self._session(token)
+            if not item:
+                return None
+            # Only random 256-bit credentials use this path. The admin
+            # password always goes through the system password hash.
+            password = secrets.token_urlsafe(32)
+            item.vlc_peer = peer
+            item.vlc_digest = hashlib.sha256(password.encode()).digest()
+            return password
+
+    def vlc_owner(self, peer, password):
+        digest = hashlib.sha256(password.encode()).digest()
+        with self.lock:
+            for token, item in self.sessions.items():
+                if item.vlc_peer == peer and hmac.compare_digest(item.vlc_digest, digest):
+                    return token if self._session(token) else None
+        return None
 
     def logout(self, token):
         with self.lock:

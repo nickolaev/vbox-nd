@@ -187,6 +187,8 @@ tuner service and scans the firmware's DVB-C frequency table on first boot.
 Open `https://vbox:8080/` and [verify the device certificate](tools/stapi/README.md#first-login)
 before signing in. The gateway supports authenticated rescans, browser playback,
 an M3U playlist and VLC UDP output. It streams one channel at a time.
+For quicker HTTPS switches, [Fast VLC login](tools/stapi/README.md#channels-and-playback)
+provides a temporary playback password tied to your web session.
 H.264/AAC can play in compatible browsers. For MPEG-2 or MP2, use an external
 player or supply the [optional decoder](tools/stapi/README.md#browser-software-decoder).
 See the [TV gateway guide](tools/stapi/README.md) for scans and device management.

@@ -75,6 +75,30 @@ class AuthTests(unittest.TestCase):
             clock.return_value += 61
             self.assertEqual(self.auth.login(self.peer, self.old), (409, None))
 
+    def test_vlc_password_bound_to_session_peer_and_account(self):
+        self.account.return_value = self.changed
+        with patch.object(auth.time, "monotonic", return_value=100) as clock:
+            owner = self.auth.login(self.peer, self.new)[1]
+            self.assertIsNone(self.auth.issue_vlc("unknown", self.peer))
+            old = self.auth.issue_vlc(owner, self.peer)
+            password = self.auth.issue_vlc(owner, self.peer)
+            self.assertIsNone(self.auth.vlc_owner(self.peer, old))
+            self.assertIsNone(self.auth.vlc_owner("192.0.2.2", password))
+            self.assertIsNone(self.auth.vlc_owner(self.peer, self.new))
+            self.assertIsNone(self.auth.vlc_owner(self.peer, owner))
+            self.assertFalse(self.auth.valid(password))
+            self.assertEqual(self.auth.vlc_owner(self.peer, password), owner)
+            self.assertEqual(self.matches.call_count, 1)
+            clock.return_value += auth.LIFETIME
+            self.assertIsNone(self.auth.vlc_owner(self.peer, password))
+            for state in (None, self.state, (b"other", False)):
+                owner = self.auth.login(self.peer, self.new)[1]
+                password = self.auth.issue_vlc(owner, self.peer)
+                self.account.return_value = state
+                self.assertIsNone(self.auth.vlc_owner(self.peer, password))
+                self.account.return_value = self.changed
+                self.assertIsNone(self.auth.vlc_owner(self.peer, password))
+
     def test_sessions_revoked_on_logout_expiry_or_account_change(self):
         self.account.return_value = self.changed
         with patch.object(auth.time, "monotonic", return_value=100) as clock:

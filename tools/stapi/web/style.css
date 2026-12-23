@@ -12,7 +12,7 @@
 .sign-in .panel { padding:32px; }
 .sign-in h1 { margin-top:32px; }
 .sign-in label { display:block; font-weight:600; margin-top:20px; }
-.sign-in input, #udp-port {
+.sign-in input, #udp-port, #vlc-password {
   width:100%; padding:11px; margin-top:6px; background:#fafbfa;
   border:1px solid #cddcd6; border-radius:9px; font:inherit; font-weight:400;
 }
@@ -22,3 +22,9 @@
 #udp-port { width:92px; margin:0 0 10px 6px; }
 #udp-stop { margin-top:12px; }
 @media(max-width:420px) { .topbar { padding:0 10px; } .topbar .connection { padding:7px; margin-right:6px; } }
+
+#vlc-login { margin-top:14px; font-size:13px; line-height:1.55; color:#37594f; }
+#vlc-login summary { cursor:pointer; font-weight:650; }
+#vlc-message { font-size:12px; }
+#vlc-result { display:flex; gap:8px; margin-top:8px; }
+#vlc-password { min-width:0; margin:0; font-family:monospace; }
