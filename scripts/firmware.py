@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract the validated, known VJ.2.66 vendor update components."""
+"""Extract the validated, known VJ.2.66 and VJ.2.66.20 vendor update components."""
 import argparse
 import hashlib
 import json
@@ -8,6 +8,7 @@ import zlib
 from pathlib import Path
 
 ORIGINAL_SHA256 = "6c6f9dfa9f63112e82bfa584555dcfa7e70163e03cb5b24693ae6c30ac624452"
+VJ26620_SHA256 = "7800b616b8bc1b5b2a86eca9036e7cf076d3cd799ce1cb603e0521700f8cf9bd"
 HEADER = struct.Struct(">7I4B32s")
 RAMFS_BYTES = 150 * 1024 * 1024
 RAMFS_PARTITION_BYTES = 0x02C00000
@@ -67,8 +68,8 @@ def split_multi(image):
 def extract(update, output):
     data = Path(update).read_bytes()
     digest = hashlib.sha256(data).hexdigest()
-    if digest != ORIGINAL_SHA256:
-        raise ValueError("unsupported update image; expected the verified VJ.2.66 full update")
+    if digest not in (ORIGINAL_SHA256, VJ26620_SHA256):
+        raise ValueError("unsupported update image; expected a verified VJ.2.66 or VJ.2.66.20 full update")
     parts = split_multi(data)
     if len(parts) != 6 or [unpack_image(p)[0][9] for p in parts] != [5, 2, 3, 2, 3, 6]:
         raise ValueError("unexpected firmware component layout")
@@ -87,7 +88,7 @@ def extract(update, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("update", help="full VJ.2.66 vendor update")
+    parser.add_argument("update", help="full VJ.2.66 or VJ.2.66.20 vendor update")
     parser.add_argument("output", help="output directory")
     args = parser.parse_args()
     print(json.dumps(extract(args.update, args.output), indent=2))

@@ -2,10 +2,17 @@
 # Run from the directory containing the Debian binary and matching stock libraries.
 set -eu
 cd "$(dirname "$0")"
-sha256sum --check --status stock.sha256 || {
-    echo 'Missing or mismatched VJ.2.66 tuner files' >&2
+if sha256sum --check --status stock.sha256; then
+    :
+elif [ -f stock-vj26620.sha256 ] && sha256sum --check --status stock-vj26620.sha256; then
+    if [ "$(./bridge abi)" != "VJ.2.66,VJ.2.66.20" ]; then
+        echo 'VJ.2.66.20 requires a rebuilt dual-version bridge' >&2
+        exit 1
+    fi
+else
+    echo 'Missing, mixed or mismatched VJ.2.66/VJ.2.66.20 tuner files' >&2
     exit 1
-}
+fi
 if pidof vboxDaemon >/dev/null 2>&1; then
     echo 'Stop vboxDaemon before using this adapter' >&2
     exit 1

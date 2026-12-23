@@ -2,6 +2,7 @@
 #include "bridge.h"
 #include <assert.h>
 #include <dlfcn.h>
+#include <stdlib.h>
 
 volatile sig_atomic_t stopping;
 unsigned stapp_main(void) { return 0; }
@@ -91,16 +92,38 @@ int main(void)
     /* A pending lock can be cancelled without opening a stream. */
     struct request pending = req[0];
     pending.khz = 506000;
-    assert(!tuner_capture_begin(lib, &pending, &state[0]));
-    assert(tuner_capture_poll(state[0]) == 0);
-    assert(!tuner_capture_stop(state[0]));
+    assert(!setenv("MOCK_STALE_LOCK", "1", 1));
+    for (unsigned i = 0; i < 2; i++) {
+        assert(!tuner_capture_begin(lib, &pending, &state[0]));
+        assert(tuner_capture_poll(state[0]) == 0);
+        assert(!tuner_capture_stop(state[0]));
+    }
+    assert(!unsetenv("MOCK_STALE_LOCK"));
 
-    /* Every slot in a ready snapshot is released even on consumer failure.
-     * The mock asserts ring.ready == 0 at stop. */
+    unsigned (*ready_count)(unsigned) = symbol(lib, "MockReady");
+    unsigned (*completed)(unsigned) = symbol(lib, "MockCompleted");
+    unsigned (*platform_stops)(unsigned) = symbol(lib, "MockPlatformStops");
+    void (*reserve)(unsigned) = symbol(lib, "MockReserve");
+    int december = dlsym(lib, "ADPTSE_StopCaptureULEStream") != NULL;
+
+    /* Cancellation with an occupied ring and one outstanding producer
+     * reservation. Older StopCapture clears active before CloseStream
+     * submits the platform stop. December submits before clearing active. */
+    assert(!tuner_capture_start(lib, &req[0], &state[0]));
+    assert(!tuner_capture_start(lib, &req[1], &state[1]));
+    assert(ready_count(0) == 3 && ready_count(1) == 3);
+    reserve(0);
+    assert(!tuner_capture_stop(state[0]));
+    assert(completed(0) == 1 && platform_stops(0) == 1);
+    assert(ready_count(0) == (december ? 4u : 3u));
+    assert(completed(1) == 0 && platform_stops(1) == 0 && ready_count(1) == 3);
+    assert(!tuner_capture_stop(state[1]));
+
+    /* Every slot in a ready snapshot is released even on consumer failure. */
     assert(!tuner_capture_start(lib, &req[0], &state[0]));
     unsigned calls = 0;
     assert(tuner_capture_drain(state[0], reject, &calls));
-    assert(calls == 1);
+    assert(calls == 1 && ready_count(0) == 0);
     assert(!tuner_capture_stop(state[0]));
 
     /* A rejected consumer still releases its bounded slice. The unread
@@ -138,6 +161,11 @@ int main(void)
     assert(tuner_capture_drain(state[0], refill, &checked));
     assert(checked.received.packets == 1);
     assert(!tuner_capture_stop(state[0]));
+    /* A full ring is still a valid cancellation state. */
+    assert(!tuner_capture_start(lib, &req[0], &state[0]));
+    assert(ready_count(0) == 512);
+    assert(!tuner_capture_stop(state[0]));
+    assert(platform_stops(0) == 1);
     assert(term() == OK);
     assert(!dlclose(lib));
 }

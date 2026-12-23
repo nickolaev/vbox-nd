@@ -27,7 +27,7 @@ with device cleaning** update for the XTi 34xx from the [firmware guide](https:/
 See also [VBox support downloads](https://vboxcomm.com/support/guides/vbox-tv-gateway/)
 and the [manufacturer’s release notes](https://vboxcomm.com/release-note-vbox-tv-gateway/).
 Keep the file outside the checkout. The build reads it locally and rejects
-any other SHA-256 digest. You do not need to flash the update to the device.
+unrecognized SHA-256 digests. You do not need to flash the update to the device.
 
 ```sh
 export UPDATE=/absolute/path/to/SWUpdateAll_WithCleanUp__XTI_VJ.2.66.ub
@@ -36,6 +36,22 @@ export UPDATE=/absolute/path/to/SWUpdateAll_WithCleanUp__XTI_VJ.2.66.ub
 Expected SHA-256 is `6c6f9dfa9f63112e82bfa584555dcfa7e70163e03cb5b24693ae6c30ac624452`.
 This identifies the tested file. It does not authenticate the publisher.
 Generated images include vendor material. Keep them out of source releases.
+
+An experimental partitioned Debian tuner build can also use VJ 2.66.20.
+Obtain the XTi 34xx full cleanup image from the [UK firmware page](https://vboxcomm.co.uk/firmware/).
+Its expected SHA-256 is `7800b616b8bc1b5b2a86eca9036e7cf076d3cd799ce1cb603e0521700f8cf9bd`.
+Select the update only when building with the tuner bundle in the Debian cache.
+
+```sh
+make debian-tuner
+make docker-image ROOTFS=debian OUT=build/vj26620 UPDATE=/absolute/path/to/SWUpdateAll_WithCleanUp__XTI_VJ.2.66.20.ub
+make docker-verify OUT=build/vj26620
+```
+
+This uses the matched VJ 2.66.20 kernel, modules and tuner libraries on the
+USB image. The automatic NAND fallback still expects the established
+VJ 2.66 baseline. The bootloader replay (`docker-qemu`) currently covers
+VJ 2.66. The VJ 2.66.20 hardware capture and boot paths remain experimental.
 
 Project code is [GPL-2.0-or-later](LICENSING.md). See the [project history](HISTORY.md),
 [third-party references](RELEASE.md) and [contribution guide](CONTRIBUTING.md).

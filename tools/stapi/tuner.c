@@ -11,15 +11,37 @@ static unsigned ignore_event(void) { return 0; }
 /* ADPTSE_CallLockStatus dispatches through callback 6 on an SDK thread.
  * A concurrent raw GetTunerInfo ioctl can hang the stock driver. */
 static pthread_mutex_t event_lock = PTHREAD_MUTEX_INITIALIZER;
-static unsigned locked[2];
+static unsigned locked[2], accept_lock[2];
 static unsigned lock_event(unsigned tuner, unsigned value)
 {
     if (tuner < 2) {
         pthread_mutex_lock(&event_lock);
-        locked[tuner] = value == 3;
+        if (accept_lock[tuner]) locked[tuner] = value == 3;
         pthread_mutex_unlock(&event_lock);
     }
     return 0;
+}
+
+static void reset_lock(unsigned index, unsigned accept)
+{
+    pthread_mutex_lock(&event_lock);
+    locked[index] = 0;
+    accept_lock[index] = accept;
+    pthread_mutex_unlock(&event_lock);
+}
+
+static int unregister_tuner(void *lib, unsigned index)
+{
+    reset_lock(index, 0);
+    unsigned (*unreg)(unsigned) = symbol(lib, "ADPTSE_UnRegisterApp");
+    struct timespec begin, finish;
+    clock_gettime(CLOCK_MONOTONIC, &begin);
+    unsigned end = unreg(index);
+    clock_gettime(CLOCK_MONOTONIC, &finish);
+    long long elapsed = (long long)(finish.tv_sec - begin.tv_sec) * 1000000 +
+                        (finish.tv_nsec - begin.tv_nsec) / 1000;
+    fprintf(stderr, "unregister %#x\nunregister elapsed us %lld\n", end, elapsed);
+    return end != OK;
 }
 
 static int register_tuner(void *lib, struct request *req)
@@ -32,9 +54,7 @@ static int register_tuner(void *lib, struct request *req)
     };
     unsigned (*reg)(unsigned, void *, unsigned) = symbol(lib, "ADPTSE_RegisterApp");
     unsigned (*set)(unsigned, void *) = symbol(lib, "ADPTSE_SetTunerDVBC");
-    pthread_mutex_lock(&event_lock);
-    locked[index] = 0;
-    pthread_mutex_unlock(&event_lock);
+    reset_lock(index, 0);
     unsigned rc = reg(index, callbacks, 1);
     fprintf(stderr, "register %#x\n", rc);
     if (rc != OK) return 1;
@@ -44,11 +64,14 @@ static int register_tuner(void *lib, struct request *req)
     memcpy(settings + 1, &rate, sizeof(rate));
     settings[5] = req->khz;
     settings[6] = req->modulation; /* inversion 0 */
+    /* Accept lock notifications before SetTunerDVBC can dispatch them.
+     * Ignore notifications outside this tuning/capture lifetime. The SDK
+     * does not supply an identifier for the tune that produced an event. */
+    reset_lock(index, 1);
     rc = set(index, settings);
     fprintf(stderr, "set %#x\n", rc);
     if (rc == OK) return 0;
-    unsigned (*unreg)(unsigned) = symbol(lib, "ADPTSE_UnRegisterApp");
-    fprintf(stderr, "unregister %#x\n", unreg(index));
+    unregister_tuner(lib, index);
     return 1;
 }
 
@@ -58,14 +81,6 @@ static unsigned lock_state(unsigned index)
     unsigned state = locked[index];
     pthread_mutex_unlock(&event_lock);
     return state;
-}
-
-static int unregister_tuner(void *lib, unsigned index)
-{
-    unsigned (*unreg)(unsigned) = symbol(lib, "ADPTSE_UnRegisterApp");
-    unsigned end = unreg(index);
-    fprintf(stderr, "unregister %#x\n", end);
-    return end != OK;
 }
 
 int tune(void *lib, FILE *out, struct request *req)
@@ -84,10 +99,12 @@ int tune(void *lib, FILE *out, struct request *req)
     if (req->live) {
         /* No signal or a superseded request ends just this channel. */
         if (state && !stopping && !disconnected(out)) rc = capture(lib, out, req);
-    } else if (req->stream.count) rc = !state || stopping || capture(lib, out, req);
+    } else if (req->stream.count) rc = !state || stopping ? 1 : capture(lib, out, req);
     else
         fprintf(out, "{\"tuner\":%u,\"frequency_khz\":%u,\"locked\":%s}\n",
                 index, req->khz, state ? "true" : "false");
+    reset_lock(index, 0);
+    if (rc == CAPTURE_CLEANUP_FAILED) return 1;
     int end = unregister_tuner(lib, index);
     return rc || end;
 }
@@ -127,8 +144,8 @@ int tuner_capture_poll(struct tuner_capture *state)
     if (state->capture) return 1;
     if (lock_state(state->req.tuner)) {
         fprintf(stderr, "lock callback 1\n");
-        if (!capture_begin(state->lib, &state->req, &state->capture)) return 1;
-        state->failed = 1;
+        state->failed = capture_begin(state->lib, &state->req, &state->capture);
+        if (!state->failed) return 1;
         return -1;
     }
     struct timespec now;
@@ -175,8 +192,11 @@ int tuner_capture_drain_budget(struct tuner_capture *state, int (*consume)(void 
 int tuner_capture_stop(struct tuner_capture *state)
 {
     if (!state) return 0;
-    int rc = capture_end(state->capture, NULL);
-    rc |= unregister_tuner(state->lib, state->req.tuner);
+    reset_lock(state->req.tuner, 0);
+    int rc = state->failed == CAPTURE_CLEANUP_FAILED ? state->failed :
+             capture_end(state->capture, NULL);
+    if (rc != CAPTURE_CLEANUP_FAILED)
+        rc |= unregister_tuner(state->lib, state->req.tuner);
     free(state);
     return rc;
 }

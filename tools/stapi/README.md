@@ -2,7 +2,7 @@
 
 The partitioned Debian image can include a tuner service that uses libraries,
 modules and the cable frequency table extracted from the user-supplied VJ.2.66
-firmware. It runs with the matching stock kernel and does not start the vendor
+or experimental VJ.2.66.20 firmware. It runs with the matching stock kernel and does not start the vendor
 application. The default stock image does not include this service. Generated
 images contain vendor material and must not be redistributed without the
 necessary rights.
@@ -12,6 +12,16 @@ partitioned Debian image. The tuner is not included unless the cache contains
 the compiled bridge. Use the same `DEBIAN_CACHE` setting for setup, tuner
 build and image build. The file-backed Debian profile does not support this
 bundle. Use a cache without the tuner bridge for that profile.
+
+The launcher verifies the complete matching tuner file set before starting the
+bridge. VJ.2.66.20 has a larger stream configuration and shared ring header;
+the bridge selects its layout using the export added by that release. Both
+versions use the same MPEG-TS draining and caching logic. Start/stop/close and
+unregister run on the control thread, with separate timing in service logs.
+An uncertain shutdown ends the SDK session instead of accepting another tune
+on the same process. `make debian-tuner-test` tests both layouts and cancellation,
+including occupied rings and outstanding mock producer callbacks. Physical
+capture and boot tests of VJ.2.66.20 remain pending.
 
 ## First login
 

@@ -44,6 +44,11 @@ static int parse(int argc, char **argv, struct request *req)
 
 int main(int argc, char **argv)
 {
+    /* A device-independent capability check for the launcher and cache. */
+    if (argc == 2 && !strcmp(argv[1], "abi")) {
+        puts("VJ.2.66,VJ.2.66.20");
+        return 0;
+    }
     struct request req = {.symbol_rate = 6900, .modulation = 6, .stream = {.buffers = 256, .bytes = 1316}};
     const char *rate = getenv("STAPI_SYMBOL_RATE");
     const char *modulation = getenv("STAPI_MODULATION");
@@ -54,7 +59,7 @@ int main(int argc, char **argv)
         return 2;
     }
     if (!parse(argc, argv, &req)) {
-        fprintf(stderr, "usage: bridge probe | boards | live | buffered | tune TUNER KHZ | capture TUNER KHZ SECONDS PID [PID ...]\n");
+        fprintf(stderr, "usage: bridge abi | probe | boards | live | buffered | tune TUNER KHZ | capture TUNER KHZ SECONDS PID [PID ...]\n");
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);

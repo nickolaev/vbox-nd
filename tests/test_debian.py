@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
@@ -38,6 +39,18 @@ class Debian(unittest.TestCase):
         file_args = command("ROOTFS=debian-file")
         self.assertIn('--rootfs debian-file', file_args)
         self.assertIn('--grow "no"', file_args)
+
+    def test_vj26620_build_requires_partitioned_debian_with_tuner(self):
+        for profile in ("stock", "debian", "debian-file"):
+            with self.subTest(profile=profile), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp)
+                cache = path / "cache"
+                cache.mkdir()
+                (cache / "rootfs.tar").touch()
+                (cache / "grow").touch()
+                with patch.object(build, "extract", return_value={"update_sha256": build.VJ26620_SHA256}):
+                    with self.assertRaisesRegex(ValueError, "requires partitioned Debian with the tuner bundle"):
+                        build.build(path / "update", path / "out", profile, cache=cache)
 
     def test_file_build_rejects_growth_and_oversize_before_writing(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -14,20 +14,38 @@ FILES = {
 }
 
 
+FILES_V26620 = {
+    **FILES,
+    "lib/libAdptseLib.so": ("libAdptseLib.so", "a735da2567eda47d9a3b36d44107c932bfd01fb247530547395ed3368ec00335"),
+    "lib/libics.so": ("libics.so", "cba1c57e629dedd783c6267736cde3c4e41666a5151dfc88960f9bf8a4bc84fa"),
+}
+BRIDGE_ABIS = b"VJ.2.66,VJ.2.66.20\x00"
+
+
+def require_v26620_bridge(bridge):
+    """Reject a stale cache without executing its SH4 executable on the host."""
+    if BRIDGE_ABIS not in bridge.read_bytes():
+        raise ValueError("VJ.2.66.20 requires a rebuilt dual-version bridge; run make debian-tuner")
+
+
 def install(original, root, bridge):
     """Provision firmware-pinned components with an empty channel list."""
     runtime = root / "usr/local/lib/vbox-tv"
     runtime.mkdir(parents=True, exist_ok=True)
-    for source, (name, digest) in FILES.items():
+    actual = {}
+    for source, (name, _) in FILES.items():
         target = runtime / name
         bootstrap.extract(original, source, target)
-        if hashlib.sha256(target.read_bytes()).hexdigest() != digest:
-            raise ValueError(f"unexpected firmware tuner file {source}")
+        actual[source] = (name, hashlib.sha256(target.read_bytes()).hexdigest())
+    if actual not in (FILES, FILES_V26620):
+        raise ValueError("unexpected or mixed firmware tuner files")
+    if actual == FILES_V26620:
+        require_v26620_bridge(bridge)
     table = root / "home/httpd/pub/DvbcChannelTable.lst"
     table.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(runtime / "DvbcChannelTable.lst", table)
     (root / "etc/config/aba2030").mkdir(parents=True, exist_ok=True)
-    for name in ("run", "start", "stock.sha256", "tls.cnf"):
+    for name in ("run", "start", "stock.sha256", "stock-vj26620.sha256", "tls.cnf"):
         shutil.copyfile(TOOLS / name, runtime / name)
     for name in ("run", "start"):
         (runtime / name).chmod(0o755)

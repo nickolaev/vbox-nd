@@ -5,7 +5,7 @@ import gzip
 from pathlib import Path
 
 import usb
-from firmware import extract, replace_payload, unpack_image
+from firmware import extract, replace_payload, unpack_image, VJ26620_SHA256
 from rootfs import patch
 
 
@@ -30,7 +30,12 @@ def build(update, output, rootfs="stock", hostname="vbox", size="2G", cache=None
         raise FileExistsError(f"output directory is not empty: {output}")
     output.mkdir(parents=True, exist_ok=True)
     extracted = output / "extracted"
-    extract(update, extracted)
+    metadata = extract(update, extracted)
+    if metadata["update_sha256"] == VJ26620_SHA256:
+        if rootfs != "debian" or not (cache / "tuner" / "bridge").is_file():
+            raise ValueError("VJ.2.66.20 requires partitioned Debian with the tuner bundle")
+        from stapi_image import require_v26620_bridge
+        require_v26620_bridge(cache / "tuner" / "bridge")
     template = (extracted / "rootfs.img").read_bytes()
     _, compressed = unpack_image(template)
     root = gzip.decompress(compressed)
@@ -61,7 +66,7 @@ def build(update, output, rootfs="stock", hostname="vbox", size="2G", cache=None
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("update", help="full VJ.2.66 update")
+    parser.add_argument("update", help="full VJ.2.66 or VJ.2.66.20 update")
     parser.add_argument("output", help="build directory")
     parser.add_argument("--rootfs", choices=("stock", "debian", "debian-file"), default="stock")
     parser.add_argument("--hostname", default="vbox")

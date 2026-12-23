@@ -20,9 +20,13 @@ $(OUT)/buffered.o $(OUT)/ts_cache.o: ts_cache.h
 $(OUT)/bridge: $(OBJECTS)
 	$(CC) $(LDFLAGS) -rdynamic $^ -ldl -pthread -o "$@"
 
-mock: $(OUT)/bridge $(OUT)/libAdptseLib.so
+mock: $(OUT)/bridge $(OUT)/libAdptseLib.2.66.so $(OUT)/libAdptseLib.2.66.20.so
+	ln -sf libAdptseLib.2.66.so "$(OUT)/libAdptseLib.so"
 	ln -sf libAdptseLib.so "$(OUT)/libics.so"
 	ln -sf libAdptseLib.so "$(OUT)/libmme.so"
 
-$(OUT)/libAdptseLib.so: mock.c | $(OUT)
+$(OUT)/libAdptseLib.2.66.so: mock.c | $(OUT)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -shared -fPIC $< -o "$@"
+
+$(OUT)/libAdptseLib.2.66.20.so: mock.c | $(OUT)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -DVJ26620 -shared -fPIC $< -o "$@"

@@ -6,14 +6,28 @@
 #include <string.h>
 
 #define OK 0xff0000u
+#define FAILED 0xc200000cu
+#define INACTIVE 0xc1000503u
+
+/* A separately linked mock identifies the December ABI by its added symbol. */
+#ifdef VJ26620
+unsigned ADPTSE_StopCaptureULEStream(void) { return OK; }
+#define HANDLE_WORDS 38
+#else
+#define HANDLE_WORDS 30
+#endif
 extern unsigned stapp_main(void);
 static unsigned (*notify)(unsigned, unsigned);
-static uint32_t op[2][30];
+static uint32_t op[2][HANDLE_WORDS];
 static unsigned stage[2], pid[2], buffered_fixture[2];
 static unsigned write_pos[2];
+static unsigned reservations[2], completed[2], platform_stops[2];
 static struct {
     pthread_mutex_t mutex;
     uint32_t ready;
+#ifdef VJ26620
+    uint32_t extra[2];
+#endif
     unsigned char slots[1024 * 2636];
 } ring[2] = {{.mutex = PTHREAD_MUTEX_INITIALIZER}, {.mutex = PTHREAD_MUTEX_INITIALIZER}};
 
@@ -36,6 +50,7 @@ unsigned ADPTSE_RegisterApp(unsigned i, void **callbacks, unsigned instance)
     assert(i <= 1 && instance == 1 && stage[i] == 0);
     notify = callbacks[6];
     stage[i] = 1;
+    if (getenv("MOCK_STALE_LOCK")) notify(i, 3);
     return OK;
 }
 unsigned ADPTSE_SetTunerDVBC(unsigned i, unsigned *settings)
@@ -80,6 +95,16 @@ unsigned ADPTSE_OpenStream(unsigned i, unsigned *cfg, unsigned **handle)
     }
     assert((cfg[14] == 256 || cfg[14] == 512 || cfg[14] == 1024) &&
            (cfg[15] == 1316 || cfg[15] == 2632) && cfg[17]);
+#ifdef VJ26620
+    for (unsigned j = 18; j < 26; j++) assert(cfg[j] == 0);
+    ring[i].extra[0] = 0x11223344;
+    ring[i].extra[1] = 0x55667788;
+    assert((uintptr_t)ring[i].slots - (uintptr_t)&ring[i] == 36);
+#else
+    assert((uintptr_t)ring[i].slots - (uintptr_t)&ring[i] == 28);
+#endif
+    ring[i].ready = 0;
+    reservations[i] = completed[i] = platform_stops[i] = 0;
     op[i][16] = (uintptr_t)ring[i].slots;
     op[i][17] = (uintptr_t)&ring[i];
     op[i][23] = cfg[15] + 4;
@@ -148,6 +173,9 @@ static void publish_mux(unsigned tuner)
 unsigned ADPTSE_StartCapture(unsigned i, void *h)
 {
     assert(i <= 1 && stage[i] == 2 && h == op[i]);
+    if (getenv("MOCK_START_INACTIVE")) return FAILED;
+    stage[i] = 3;
+    if (getenv("MOCK_START_FAIL")) return FAILED;
     memset(ring[i].slots, 0, sizeof(ring[i].slots));
     if (buffered_fixture[i]) {
         publish_mux(i);
@@ -209,23 +237,86 @@ void MockCorrupt(unsigned i, unsigned index)
     assert(i <= 1 && stage[i] == 3 && op[i][24] > 256);
     slot_at(i, index)[op[i][23] - 188] = 0;
 }
+/* Reserve one producer buffer, then complete it at the mock platform stop.
+ * This is deterministic and independent of the ready queue. The earlier
+ * firmware clears its publication flag before submitting platform stop. */
+void MockReserve(unsigned i)
+{
+    assert(i <= 1 && stage[i] == 3 && !reservations[i]);
+    assert(ring[i].ready < op[i][24]);
+    reservations[i] = 1;
+}
+unsigned MockReady(unsigned i) { return ring[i].ready; }
+unsigned MockCompleted(unsigned i) { return completed[i]; }
+unsigned MockPlatformStops(unsigned i) { return platform_stops[i]; }
+
+static void platform_stop(unsigned i)
+{
+    assert(!platform_stops[i]);
+    ++platform_stops[i];
+    pthread_mutex_lock(&ring[i].mutex);
+    if (reservations[i]) {
+        assert(ring[i].ready < op[i][24]);
+        if (stage[i] == 3) ++ring[i].ready;
+        reservations[i] = 0;
+        ++completed[i];
+    }
+    pthread_mutex_unlock(&ring[i].mutex);
+}
+
 unsigned ADPTSE_StopCapture(unsigned i, void *h)
 {
-    assert(i <= 1 && stage[i] == 3 && h == op[i]);
-    assert(getenv("BAD_SYNC") || !ring[i].ready);
+    assert(i <= 1 && h == op[i]);
+    if (stage[i] == 2) {
+        assert(getenv("MOCK_START_INACTIVE"));
+        return INACTIVE;
+    }
+    assert(stage[i] == 3);
+    if (getenv("MOCK_STOP_FAIL")) return FAILED;
+#ifdef VJ26620
+    platform_stop(i);
+#endif
     stage[i] = 2;
     return OK;
 }
 unsigned ADPTSE_CloseStream(unsigned i, void *h)
 {
-    assert(i <= 1 && stage[i] == 2 && h == op[i]);
+    assert(i <= 1 && h == op[i]);
+#ifdef VJ26620
+    assert(stage[i] == 2);
+    assert(platform_stops[i] == 1 || getenv("MOCK_START_INACTIVE"));
+#else
+    assert(stage[i] == 2 || (stage[i] == 3 && getenv("MOCK_STOP_FAIL")));
+    platform_stop(i);
+#endif
+    assert(!reservations[i]);
+    if (getenv("MOCK_CLOSE_FAIL")) return FAILED;
     stage[i] = 1;
     return OK;
 }
 unsigned ADPTSE_UnRegisterApp(unsigned i)
 {
     assert(i <= 1 && stage[i] == 1);
+    if (getenv("MOCK_STALE_LOCK")) notify(i, 3);
     stage[i] = 0;
     return OK;
 }
-unsigned ADPTSE_SystemDeInit(void) { assert(!stage[0] && !stage[1]); return OK; }
+unsigned ADPTSE_SystemDeInit(void)
+{
+    for (unsigned i = 0; i < 2; i++) {
+        if (stage[i] == 3) {
+#ifdef VJ26620
+            assert(getenv("MOCK_STOP_FAIL") && !platform_stops[i]);
+#else
+            assert(0);
+#endif
+        } else if (stage[i] == 2) {
+            assert(getenv("MOCK_CLOSE_FAIL"));
+            assert(platform_stops[i] == 1);
+        } else {
+            assert(stage[i] == 0);
+        }
+        stage[i] = 0;
+    }
+    return OK;
+}

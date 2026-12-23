@@ -1,4 +1,4 @@
-/* Internal adapter API and VJ.2.66 stream configuration layout. */
+/* Internal adapter API and common VJ.2.66/.20 stream configuration prefix. */
 #ifndef VBOX_BRIDGE_H
 #define VBOX_BRIDGE_H
 
@@ -7,6 +7,8 @@
 #include <stdio.h>
 
 #define OK 0x00ff0000u
+/* A vendor stream may remain open. End the SDK session instead of reusing it. */
+#define CAPTURE_CLEANUP_FAILED 2
 
 struct stream_config {
     uint32_t flags;
