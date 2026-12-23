@@ -10,6 +10,7 @@ VBOX_HOSTNAME ?= vbox
 ROOTFS_SIZE ?= 2G
 GROW_ROOTFS ?= $(if $(filter debian-file,$(ROOTFS)),no,yes)
 DEBIAN_CACHE ?= .debian-cache
+DEBIAN_TOOLKIT ?= standard
 CACHE_DIR = $$(cd "$(DEBIAN_CACHE)" && pwd -P)
 ifneq ($(filter debian debian-file,$(ROOTFS)),)
 PROFILE_ARGS = --rootfs $(ROOTFS) --hostname "$(VBOX_HOSTNAME)" --size "$(ROOTFS_SIZE)" --grow "$(GROW_ROOTFS)"
@@ -99,7 +100,7 @@ debian-builder:
 	docker build -t vbox-nd-debian -f tools/debian/Dockerfile .
 
 debian-setup: docker-build debian-builder debian-grow
-	docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined -v "$(CURDIR)/tools/debian:/work/tools/debian:ro" -v "$(CACHE_DIR):/cache" vbox-nd-debian bash tools/debian/cache.sh
+	docker run --rm -e DEBIAN_TOOLKIT="$(DEBIAN_TOOLKIT)" --cap-add SYS_ADMIN --security-opt apparmor=unconfined -v "$(CURDIR)/tools/debian:/work/tools/debian:ro" -v "$(CACHE_DIR):/cache" vbox-nd-debian bash tools/debian/cache.sh
 
 debian-grow: qemu-setup
 	mkdir -p "$(DEBIAN_CACHE)"

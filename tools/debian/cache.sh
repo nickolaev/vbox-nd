@@ -1,6 +1,12 @@
 #!/bin/bash
 # Prepare a disposable, configured Debian Ports tree under private SH4 binfmt.
 set -euo pipefail
+mapfile -t packages < tools/debian/packages
+case ${DEBIAN_TOOLKIT:-standard} in
+    standard) ;;
+    development) mapfile -t -O "${#packages[@]}" packages < tools/debian/packages-dev ;;
+    *) echo "DEBIAN_TOOLKIT must be standard or development" >&2; exit 1 ;;
+esac
 root=/tmp/debian-root
 keyring=/usr/share/keyrings/debian-ports-archive-keyring.gpg
 if [[ ${1:-} != --inside ]]; then
@@ -15,7 +21,7 @@ fi
 [[ $(readlink /proc/self/ns/user) != "${parent_userns:?missing parent user namespace}" ]] || exit 1
 mkdir /tmp/fmt
 mount -t binfmt_misc binfmt_misc /tmp/fmt
-echo ':vbox-sh4:M::\x7f\x45\x4c\x46\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x2a\x00:\xff\xff\xff\xff\xff\xff\xff\xfc\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/usr/bin/qemu-sh4-static:F' > /tmp/fmt/register
+printf '%s\n' ':vbox-sh4:M::\x7f\x45\x4c\x46\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x2a\x00:\xff\xff\xff\xff\xff\xff\xff\xfc\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/usr/bin/qemu-sh4-static:F' > /tmp/fmt/register
 export DEBIAN_FRONTEND=noninteractive container=lxc
 mount --rbind /proc "$root/proc"
 chroot "$root" /debootstrap/debootstrap --second-stage
@@ -24,7 +30,6 @@ chmod 755 "$root/usr/sbin/policy-rc.d"
 cp "$keyring" "$root/etc/apt/trusted.gpg.d/"
 cp /etc/resolv.conf "$root/etc/resolv.conf"
 chroot "$root" apt-get update --error-on=any
-mapfile -t packages < tools/debian/packages
 chroot "$root" apt-get -y --no-install-recommends install "${packages[@]}"
 chroot "$root" apt-get clean
 # Use the packaged Ports keyring on the target, including future key updates.

@@ -1,0 +1,5 @@
+build-essential
+git
+pkg-config
+binutils
+gdb
