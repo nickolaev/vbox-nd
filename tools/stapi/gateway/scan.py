@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+from . import RUNTIME
 import subprocess
 import sys
 
@@ -103,9 +104,9 @@ def program_map(section):
 def scan(tuner, khz, modulation=6, rate=6900):
     env = dict(os.environ, STAPI_MODULATION=str(modulation), STAPI_SYMBOL_RATE=str(rate))
     def capture(pids):
-        command = [str(Path(__file__).with_name("run")), "capture", str(tuner),
+        command = [str(RUNTIME / "run"), "capture", str(tuner),
                    str(khz), "5", "0", "17", *map(str, pids)]
-        return subprocess.check_output(["timeout", "-k", "8", "50", *command], env=env)
+        return subprocess.check_output(["timeout", "--foreground", "-k", "8", "50", *command], env=env)
 
     programs, names, maps = {}, {}, {}
     for pid, section in tables(capture([])):
@@ -161,7 +162,7 @@ def main():
                 _, freq, modulation, rate = map(int, fields)
                 if not freq:
                     continue
-                if not 50000 <= freq <= 862000 or modulation not in (4, 6) or not 1000 <= rate <= 65535:
+                if not 50000 <= freq <= 862000 or modulation not in (4, 6) or not 1000 <= rate <= 7500:
                     unsupported.append((freq, modulation, rate))
                 elif (freq, modulation, rate) not in frequencies:
                     frequencies.append((freq, modulation, rate))
@@ -176,8 +177,8 @@ def main():
         try:
             env = dict(os.environ, STAPI_MODULATION=str(modulation), STAPI_SYMBOL_RATE=str(rate))
             if args.table:
-                command = [str(Path(__file__).with_name("run")), "tune", str(args.tuner), str(khz)]
-                result = json.loads(subprocess.check_output(["timeout", "-k", "8", "50", *command], env=env))
+                command = [str(RUNTIME / "run"), "tune", str(args.tuner), str(khz)]
+                result = json.loads(subprocess.check_output(["timeout", "--foreground", "-k", "8", "50", *command], env=env))
                 if not result.get("locked"):
                     print(f"{khz} kHz: no lock", file=sys.stderr)
                     continue

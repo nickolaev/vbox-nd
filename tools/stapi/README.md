@@ -11,38 +11,113 @@ Run `make debian-tuner` after `make debian-setup` and before building the
 partitioned Debian image. The tuner is not included unless the cache contains
 the compiled bridge. Use the same `DEBIAN_CACHE` setting for setup, tuner
 build and image build. The file-backed Debian profile does not support this
-bundle; use a cache without the tuner bridge for that profile.
+bundle. Use a cache without the tuner bridge for that profile.
+
+## First login
+
+Open `https://vbox:8080/` on an isolated network. Replace `vbox` with the
+configured hostname. Port 8080 now requires TLS. Update existing bookmarks
+and download a new playlist. The first boot generates a self-signed certificate
+for the hostname and loopback. A browser will warn about the issuer, and
+using a DHCP address can also produce a name mismatch. Verify the SHA-256
+fingerprint using a trusted console or an already verified SSH connection
+before entering a password.
+
+```sh
+sudo openssl x509 -in /var/lib/vbox-tv/gateway.pem -noout -fingerprint -sha256
+```
+
+Sign in as `admin`. If this is the first login on a fresh USB installation,
+enter `admin` and choose a different password (12–128 UTF-8 bytes, no control
+characters). Anyone who knows the initial password can claim the device
+until that step is complete. If SSH already changed it, enter the new password.
+The web interface and SSH share the Debian account. Debian's
+[shadow expiry flag](https://manpages.debian.org/trixie/passwd/shadow.5.en.html)
+drives the prompt and [passwd -k](https://manpages.debian.org/trixie/passwd/passwd.1.en.html)
+performs the web change as the account owner. Later changes use `passwd` in SSH.
+
+The browser receives an eight-hour Secure, HttpOnly, SameSite=Strict cookie.
+Signing out stops playback for that session. Restarting the service or changing
+the system password invalidates browser sessions. Five failed logins in one
+minute throttle the client address. The gateway still runs with root privileges
+for local account and tuner access. Keep it on a trusted LAN.
 
 ## Channels and playback
 
-Open `http://vbox:8080/` (or use the device's IP address) to browse channels,
-watch supported streams, check status and download the M3U playlist. The device
-name must resolve on playlist clients because the M3U uses the configured
-hostname even when you access the interface by IP address.
+| Use case | How to play |
+| --- | --- |
+| Browser | Select a channel. Switching cancels the previous capture from this session, including while it is tuning. |
+| VLC over TCP | Download `/playlist.m3u` or copy the HTTPS stream link. Verify the certificate and enter `admin` and the changed password when prompted. The playlist uses the configured hostname and contains no credentials. |
+| VLC over UDP | On the same computer, open `vlc udp://@:1234`. Select a channel and press **Send via UDP**. To switch, select another channel and press **Send via UDP** again. Use **Stop UDP stream** when done. |
 
-- `/playlist.m3u` — playlist for VLC or another MPEG-TS player.
-- `/channels.json` — scanned channel metadata.
-- `/stream/<frequency-kHz>/<service-id>` — original MPEG transport stream.
-- `/scan-status` — scan status and whether scanning is running.
-- `/api/status` — device uptime, disk and swap space, scan and tuner state.
+HTTPS carries MPEG-TS over reliable TCP and uses HTTP Basic authentication
+for external players on the playlist and original streams only. Raw TCP would
+need a separate way to choose the channel and authorize the connection.
+[UDP unicast](https://docs.videolan.me/vlc-user/desktop/3.0/en/advanced/streaming/stream_over_udp.html)
+keeps the VLC listener open across switches. It sends up to seven TS packets
+per datagram, without encryption or retransmission. The destination is always
+the requesting IPv4 address, on a port from 1024 through 65535. Allow that port
+through the receiving computer's firewall. Avoid proxies and SSH tunnels for
+UDP, since the gateway sees the proxy or tunnel endpoint as the receiver.
+Closing the tab leaves UDP running until stopped, signed out or expired.
 
-The service uses one tuner stream at a time; other stream requests may receive
-HTTP 503 while it is busy. Scanning also occupies the tuner. The HTTP service
-listens on the network without client authentication: use a trusted network.
+The gateway reserves one tuner. Requests during a scan or from another viewer
+while streaming receive HTTP 503. New requests from one browser session or one external
+player address replace that viewer's stream. Check **Select without playing
+in the browser** to avoid starting a browser stream before opening VLC.
 
-New images start with an empty catalogue and run a background scan of the
-vendor DVB-C frequency table on first boot. A partial scan can publish usable
-results; interrupted or unsuccessful scans with no usable records retry at the
-next boot. The table does not necessarily cover every frequency or modulation.
-To start a rescan or restart the device through the interface, establish an
-SSH tunnel and use the local address:
+### Channel switching
+
+Live HTTPS and UDP playback share one `bridge live` process. The gateway
+passes a fresh Unix socket for each channel. Closing the old socket cancels
+capture even during a tune. The bridge stops and closes the old stream,
+unregisters the tuner and waits for a new lock before delivering packets on
+the new socket. This keeps buffered bytes from crossing between channels.
+
+The vendor SDK takes about four to five seconds to shut down on the VBox.
+The gateway keeps it initialized between switches and starts shutdown after
+ten seconds without a viewer. A scan, restart or service shutdown also
+closes the bridge and waits for the hardware lock to be released. The next
+cold start includes the firmware checks and SDK initialization. External
+HTTPS players authenticate each request. UDP can keep one listening port
+open while the logged-in browser changes the channel.
+
+Rebuild the bridge with `make debian-tuner` using the image's Debian cache
+when updating the gateway from a version that predates `bridge live`.
+The new gateway and bridge need to be installed together.
+
+## Scans and device controls
+
+The first boot scans the firmware's DVB-C frequency table in the background.
+It may take around 30 minutes. Stop playback and click **Force rescan** on the
+signed-in page to repeat it. Incomplete results can seed an empty catalogue.
+Interrupted, invalid or empty rescans preserve a usable catalogue. A failed
+first scan without usable records retries on the next service start. The
+vendor table may omit frequencies or modulations.
+
+Restart remains restricted to a signed-in loopback connection with explicit
+confirmation. Run the following, then open `https://localhost:8081/`.
 
 ```sh
 ssh -L 8081:127.0.0.1:8080 admin@vbox
 ```
 
-Open `http://localhost:8081/` while the tunnel is connected. A rescan preserves
-the existing catalogue if it does not finish successfully.
+## Maintenance
+
+The root-owned program lives in `/usr/local/lib/vbox-tv`. Persistent state
+is in `/var/lib/vbox-tv` and service diagnostics are in `/run/vbox-tv.log`.
+Keep `gateway.pem` private because it contains the TLS key.
+
+* The [Makefile](Makefile) links the CLI, vendor SDK, tuner, capture and live
+  objects. Production and mock tests use the same build.
+* [gateway](gateway/) separates authentication, HTTPS routing, device jobs,
+  catalogue publishing, DVB discovery, tuner ownership and browser TS handling.
+  First boot and manual rescan share one job and one reservation.
+* [web](web/) separates login, the channel UI and the player lifecycle.
+
+Authenticated reads include `/channels.json`, `/api/status`, `/scan-status`,
+`/playlist.m3u`, `/stream/<frequency-kHz>/<service-id>` and the browser variant
+`/browser/<frequency-kHz>/<service-id>`. Controls require same-origin JSON POST.
 
 ## Browser playback
 

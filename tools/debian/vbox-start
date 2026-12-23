@@ -9,9 +9,13 @@ chmod 666 /dev/null /dev/zero /dev/full /dev/random /dev/urandom /dev/tty /dev/p
 mount -t devpts -o gid=5,mode=620 devpts /dev/pts
 mount -t tmpfs -o mode=1777 tmpfs /dev/shm
 ln -sf /proc/self/fd /dev/fd
-# A missing RTC must not put account creation or package signatures in the future.
-built=$(stat -c %Y /etc/vbox-packages)
-if [ "$(date +%s)" -lt "$built" ]; then date -s "@$built" || echo "Clock update failed" >&2; fi
+# On machines without an RTC, never start before the password or TLS key
+# was created, even if network time is unavailable on the next boot.
+for stamp in /etc/vbox-packages /etc/shadow /var/lib/vbox-tv/gateway.pem; do
+    [ -s "$stamp" ] || continue
+    built=$(stat -c %Y "$stamp")
+    if [ "$(date +%s)" -lt "$built" ]; then date -s "@$built" || echo "Clock update failed" >&2; fi
+done
 hostname -F /etc/hostname
 ip link set lo up
 if [ -d /sys/class/net/eth0 ]; then

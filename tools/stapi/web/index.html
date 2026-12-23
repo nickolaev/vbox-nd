@@ -5,29 +5,39 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>VBox · TV gateway</title>
   <link rel="stylesheet" href="/style.css">
-  <style>[hidden] { display: none !important; }</style>
 </head>
 <body>
-<header class="topbar"><a class="brand" href="/" aria-label="VBox home"><span class="brandmark">V</span><span>VBox<small>TV GATEWAY</small></span></a><span id="connection" class="connection"><i></i> Connecting</span></header>
+<header class="topbar"><a class="brand" href="/" aria-label="VBox home"><span class="brandmark">V</span><span>VBox<small>TV GATEWAY</small></span></a><span id="connection" class="connection"><i></i> Connecting</span><button class="button secondary" id="logout" type="button">Sign out</button></header>
 <main>
   <section class="hero"><div><p class="eyebrow">YOUR TV GATEWAY</p><h1>Television, in one place.</h1><p class="intro">Browse your channels, check your device, and get back to watching.</p></div><div class="hero-card"><span class="hero-icon">◈</span><div><span class="label">CHANNEL LIBRARY</span><strong id="channel-count">—</strong><span>channels available</span></div></div></section>
   <div class="layout">
     <section class="panel library" aria-labelledby="channels-title">
-      <div class="section-head"><div><p class="eyebrow">LIVE TELEVISION</p><h2 id="channels-title">Channels</h2><p class="muted">Choose a channel to see how to watch.</p></div><a class="button secondary" href="/playlist.m3u">↓ <span>Download playlist</span></a></div>
+      <div class="section-head"><div><p class="eyebrow">LIVE TELEVISION</p><h2 id="channels-title">Channels</h2><p class="muted">For HTTPS streams and playlists in VLC, sign in as admin with your updated password.</p></div><a class="button secondary" href="/playlist.m3u">↓ <span>Download playlist</span></a></div>
       <label class="search"><span aria-hidden="true">⌕</span><span class="sr-only">Search channels</span><input id="search" type="search" placeholder="Search channels" autocomplete="off"><kbd>/</kbd></label>
       <label class="browser-filter"><input id="browser-compatible" type="checkbox"> Browser-compatible only</label>
+      <label class="browser-filter"><input id="no-autoplay" type="checkbox"> Select without playing in the browser</label>
       <div class="list-meta"><span id="result-count">Loading channels…</span><span>NAME <span aria-hidden="true">↕</span></span></div>
       <div id="channels" class="channels" aria-live="polite"></div>
     </section>
     <aside class="side">
-      <section class="panel now-playing"><p class="eyebrow">NOW PLAYING</p><div id="watch-empty" class="watch-empty"><div class="play-icon">▶</div><h2>Pick a channel</h2><p>Select a channel from the list to start watching.</p></div><div id="watch" hidden><div class="watch-info"><span class="live">● LIVE</span><h2 id="watch-name"></h2><p id="watch-detail" class="muted"></p></div><video id="video" controls playsinline></video><div id="software-video" hidden></div><button id="stop-playback" class="button secondary wide" type="button" hidden>Stop playback</button><p id="playback-note" class="muted small"></p><a id="open-stream" class="button primary wide" href="#">Open stream</a><p class="small muted">If playback doesn’t start, open the stream or downloaded playlist in VLC.</p></div></section>
-      <section class="panel device"><div class="device-head"><div><p class="eyebrow">YOUR DEVICE</p><h2>Device status</h2></div><span class="device-icon">✳</span></div><div class="stat"><span>Status</span><strong id="device-status">Checking…</strong></div><div class="stat"><span>Channel scan</span><strong id="scan-status">Checking…</strong></div><div class="stat"><span>Storage available</span><strong id="storage">—</strong></div><div class="stat"><span>Swap available</span><strong id="swap">—</strong></div><div class="device-actions"><button id="scan" class="button secondary wide" type="button" disabled>↻ &nbsp; Scan for channels</button><button id="reboot" class="button secondary wide restart" type="button" disabled>Restart device</button><p id="scan-access" class="small muted"></p></div><p id="action-message" class="small muted" role="status"></p></section>
+      <section class="panel now-playing"><p class="eyebrow">NOW PLAYING</p><div id="watch-empty" class="watch-empty"><div class="play-icon">▶</div><h2>Pick a channel</h2><p>Select a channel from the list to start watching.</p></div><div id="watch" hidden><div class="watch-info"><span class="live">● LIVE</span><h2 id="watch-name"></h2><p id="watch-detail" class="muted"></p></div><video id="video" controls playsinline></video><div id="software-video" hidden></div><button id="stop-playback" class="button secondary wide" type="button" hidden>Stop playback</button><p id="playback-note" class="muted small"></p><a id="open-stream" class="button primary wide" href="#">Open stream</a><p class="small muted">Copy the HTTPS stream link into VLC and sign in as admin with your updated password.</p>
+        <div class="udp">
+          <strong>Send to VLC on this device</strong>
+          <p class="small muted">In VLC, open the network stream <code id="udp-url">udp://@:1234</code> first. UDP is unencrypted and replaces browser playback.</p>
+          <label>UDP port <input type="number" id="udp-port" min="1024" max="65535" value="1234" required></label>
+          <button type="button" class="button secondary wide" id="udp-start">Send via UDP</button>
+        </div>
+      </div>
+      <button type="button" class="button secondary wide" id="udp-stop" hidden>Stop UDP stream</button>
+      <p id="udp-message" class="small muted" role="status"></p></section>
+      <section class="panel device"><div class="device-head"><div><p class="eyebrow">YOUR DEVICE</p><h2>Device status</h2></div><span class="device-icon">✳</span></div><div class="stat"><span>Status</span><strong id="device-status">Checking…</strong></div><div class="stat"><span>Channel scan</span><strong id="scan-status">Checking…</strong></div><div class="stat"><span>Storage available</span><strong id="storage">—</strong></div><div class="stat"><span>Swap available</span><strong id="swap">—</strong></div><div class="device-actions"><button id="scan" class="button secondary wide" type="button" disabled>↻ &nbsp; Force rescan</button><button id="reboot" class="button secondary wide restart" type="button" disabled>Restart device</button><p id="scan-access" class="small muted"></p></div><p id="action-message" class="small muted" role="status"></p></section>
     </aside>
   </div>
 </main>
 <footer><span>VBox TV gateway</span><span><a href="/mpegts.LICENSE">Player license</a> · <a href="/mpegts.dependencies.LICENSE">Dependency notices</a></span></footer>
 <script src="/mpegts.min.js" defer></script>
 <script src="/avplayer/avplayer.js" defer></script>
+<script src="/player.js" defer></script>
 <script src="/app.js" defer></script>
 </body>
 </html>

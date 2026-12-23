@@ -4,8 +4,8 @@
 
 Build a bootable USB drive for the VBox XTi 34xx using the stock VJ 2.66
 kernel. The Debian profile turns a supported cable gateway into a DVB-C
-server with automatic channel discovery, a web interface, HTTP streaming
-and an M3U playlist. This independent project has been tested on one
+server with automatic channel discovery, a web interface, an M3U playlist
+and streaming over HTTPS or UDP. This independent project has been tested on one
 XTi 3452-21. Other variants may differ.
 
 | Profile | What you get | Storage |
@@ -15,8 +15,9 @@ XTi 3452-21. Other variants may differ.
 | [File-backed Debian](#file-backed-debian-on-an-existing-fat32-volume) | Debian trial on an existing FAT32 volume, without the tuner service | Fixed-size ext2 file, 2 GiB by default |
 
 **Use an isolated network.** The stock image enables `root/root` over SSH.
-Debian starts with `admin/admin`, sudo and SSH. The TV
-service exposes channels over unauthenticated HTTP. Read [boot and recovery](#boot-and-recovery)
+Debian starts with `admin/admin`. The first person to sign in over SSH or
+the optional HTTPS gateway sets the shared password for both and for sudo.
+Complete this step before connecting other clients. Read [boot and recovery](#boot-and-recovery)
 before writing a drive. A whole-disk write erases the destination.
 
 ## Bring your own firmware
@@ -115,8 +116,10 @@ make system-smoke ROOTFS=debian OUT=build-debian
 ```
 
 `debian-setup` downloads and verifies Debian Ports metadata, runs both
-debootstrap stages and configures the [development packages](tools/debian/packages).
-It uses QEMU user emulation inside the Linux container. The setup
+debootstrap stages and installs the [standard Linux toolkit](tools/debian/README.md).
+For native C/C++ builds, Git and GDB, use `make debian-setup DEBIAN_TOOLKIT=development`.
+The toolkit is selected when creating the cache. Existing caches retain their packages.
+Setup uses QEMU user emulation inside the Linux container. The setup
 container requires SYS_ADMIN and runs without the Docker AppArmor profile
 to mount a private binfmt_misc instance inside its own user and mount
 namespaces. The Docker engine's kernel must support user namespaces and
@@ -124,7 +127,7 @@ per-user-namespace binfmt_misc. A disposable VM is recommended for this
 step. The builder needs no USB access.
 
 Setup writes a trusted local `.debian-cache` (override `DEBIAN_CACHE`).
-It includes a root-owned archive with the development account. Reuse it for
+It includes a root-owned archive with the admin account. Reuse it for
 offline builds, rerun setup to refresh rolling sid packages, or run
 `make debian-grow` to rebuild only the SH4 helper. Each image build needs a
 fresh output directory. It extracts the cache as root inside a networkless
@@ -135,6 +138,7 @@ in `packages.tsv`.
 
 | Make variable | Default | Effect |
 | --- | --- | --- |
+| `DEBIAN_TOOLKIT` | `standard` | Set to `development` during setup for native build tools |
 | `VBOX_HOSTNAME` | `vbox` | Single DNS label sent in DHCP option 12 on eth0 |
 | `ROOTFS_SIZE` | `2G` | Initial ext2 size, in MiB (`1536M`) or GiB (`4G`) |
 | `GROW_ROOTFS` | `yes` | Set to `no` to leave trailing space unused |
@@ -159,13 +163,16 @@ fallback covers boot-file failures. An error after the kernel starts can
 require powering off and removing the stick.
 
 Log in with `ssh admin@vbox` if the DHCP server publishes local DNS, or
-use the leased IP. The password is `admin`, including for sudo. Root SSH is
-disabled. Keep the device isolated and change this public password.
+use the leased IP. Root SSH is disabled. Start an interactive session.
+Enter `admin` for the initial and current password prompts, then choose a
+private password. Reconnect if SSH closes the session. If you already changed
+the password through the web interface, use that password immediately.
+Use the same password for sudo.
 The first startup generates an Ed25519 host key on the USB root.
 The lease hook configures the default route, DNS, and clock synchronization.
 SSH is the only remote shell. No Telnet service starts.
 Check the time before using `sudo apt update`. The installed tools include
-GCC/G++, make, Git, Python, GDB, strace and networking utilities.
+Python 3, curl, nano, less, strace, iproute2 and network diagnostics.
 
 The image carries all 16 stock modules, loader scripts and companion
 firmware. Startup attempts the VJ module sequence only on the matching
@@ -177,8 +184,9 @@ See [system tests](tools/system/README.md) for what it exercises.
 
 With the optional `debian-tuner` step, the partitioned Debian image starts the
 tuner service and scans the firmware's DVB-C frequency table on first boot.
-Open `http://vbox:8080/` or use the DHCP address to browse channels and
-download an M3U playlist. The service streams one channel at a time.
+Open `https://vbox:8080/` and [verify the device certificate](tools/stapi/README.md#first-login)
+before signing in. The gateway supports authenticated rescans, browser playback,
+an M3U playlist and VLC UDP output. It streams one channel at a time.
 H.264/AAC can play in compatible browsers. For MPEG-2 or MP2, use an external
 player or supply the [optional decoder](tools/stapi/README.md#browser-software-decoder).
 See the [TV gateway guide](tools/stapi/README.md) for scans and device management.

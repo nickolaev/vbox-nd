@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · VBox</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/login.js" defer></script>
+</head>
+<body>
+  <main class="sign-in">
+    <form class="panel" id="login" method="post">
+      <div class="brand"><span class="brandmark">V</span><span>VBox<small>TV GATEWAY</small></span></div>
+      <h1 id="heading">Sign in</h1>
+      <p class="muted">Use the same admin password as SSH.</p>
+      <input type="text" name="username" value="admin" autocomplete="username" hidden>
+      <label>Current password<input type="password" id="password" autocomplete="current-password" required autofocus></label>
+      <div id="change" hidden>
+        <p>Choose a new password for both the web interface and SSH. Use 12–128 UTF-8 bytes.</p>
+        <label>New password<input type="password" id="new-password" autocomplete="new-password"></label>
+        <label>Confirm new password<input type="password" id="confirmation" autocomplete="new-password"></label>
+      </div>
+      <p id="login-error" role="alert"></p>
+      <button class="button primary wide" id="submit" type="submit">Sign in</button>
+    </form>
+  </main>
+</body>
+</html>

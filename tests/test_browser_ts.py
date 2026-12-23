@@ -2,7 +2,7 @@ import importlib.util
 from pathlib import Path
 import unittest
 
-spec = importlib.util.spec_from_file_location('browser_ts', Path(__file__).resolve().parents[1] / 'tools/stapi/browser_ts.py')
+spec = importlib.util.spec_from_file_location('browser_ts', Path(__file__).resolve().parents[1] / 'tools/stapi/gateway/browser_ts.py')
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 

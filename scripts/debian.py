@@ -27,6 +27,22 @@ def options(hostname, size):
     return amount
 
 
+def expire_admin(shadow):
+    # Apply once during image assembly, including for previously prepared caches.
+    # Updating the existing inode preserves shadow's owner, group and permissions.
+    lines = shadow.read_text().splitlines(keepends=True)
+    matches = [i for i, line in enumerate(lines) if line.startswith("admin:")]
+    if len(matches) != 1:
+        raise ValueError("expected one admin account in /etc/shadow")
+    index = matches[0]
+    fields = lines[index].split(":")
+    if len(fields) != 9 or not fields[1].startswith("$"):
+        raise ValueError("admin password not configured")
+    fields[2] = "0"
+    lines[index] = ":".join(fields)
+    shadow.write_text("".join(lines))
+
+
 def configure(root, hostname, grow, file_root=False):
     if file_root and grow:
         raise ValueError("file-backed root must be fixed size")
@@ -63,8 +79,9 @@ def configure(root, hostname, grow, file_root=False):
         shutil.copyfile(TOOLS / name, target)
         target.chmod(0o755)
     shutil.copyfile(TOOLS / ("file-inittab" if file_root else "inittab"), etc / "inittab")
+    expire_admin(etc / "shadow")
     (etc / "ssh/sshd_config.d/00-vbox.conf").write_text(
-        "PermitRootLogin no\nPasswordAuthentication yes\nPermitEmptyPasswords no\nAllowUsers admin\n")
+        "PermitRootLogin no\nUsePAM yes\nPasswordAuthentication yes\nPermitEmptyPasswords no\nAllowUsers admin\n")
     packages = {line.split()[0].split(":")[0] for line in (etc / "vbox-packages").read_text().splitlines()}
     missing = set((TOOLS / "packages").read_text().split()) - packages
     applets = set((etc / "vbox-applets").read_text().split())
@@ -85,8 +102,8 @@ def verify(image):
         raise ValueError("less than 256 MiB available for packages, increase ROOTFS_SIZE")
     if not re.search(r"^sudo:[^:]*:[0-9]+:.*\badmin\b", debugfs(image, "cat /etc/group"), re.MULTILINE):
         raise ValueError("admin missing from sudo group")
-    if not re.search(r"^admin:\$", debugfs(image, "cat /etc/shadow"), re.MULTILINE):
-        raise ValueError("admin password not configured")
+    if not re.search(r"^admin:\$[^:]+:0:", debugfs(image, "cat /etc/shadow"), re.MULTILINE):
+        raise ValueError("admin password must be set and expired")
     if "Mode:  04755" not in debugfs(image, "stat /usr/bin/sudo"):
         raise ValueError("sudo must be setuid")
 
@@ -107,7 +124,7 @@ def build(original, output, cache, hostname, size, grow, file_root=False):
             if file_root:
                 raise ValueError("tuner bundle is supported only on partitioned Debian images")
             import stapi_image
-            stapi_image.install(original, root, tuner / "bridge", hostname)
+            stapi_image.install(original, root, tuner / "bridge")
         if file_root:
             marker = (identity + "\n").encode()
             (output / "file-root.txt").write_bytes(marker)

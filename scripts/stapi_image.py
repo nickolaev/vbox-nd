@@ -14,9 +14,9 @@ FILES = {
 }
 
 
-def install(original, root, bridge, hostname):
+def install(original, root, bridge):
     """Provision firmware-pinned components with an empty channel list."""
-    runtime = root / "home/admin/stapi-lab"
+    runtime = root / "usr/local/lib/vbox-tv"
     runtime.mkdir(parents=True, exist_ok=True)
     for source, (name, digest) in FILES.items():
         target = runtime / name
@@ -27,10 +27,12 @@ def install(original, root, bridge, hostname):
     table.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(runtime / "DvbcChannelTable.lst", table)
     (root / "etc/config/aba2030").mkdir(parents=True, exist_ok=True)
-    for name in ("run", "scan.py", "service.py", "browser_ts.py", "stock.sha256", "full-scan.sh", "first-scan.sh", "publish-scan.py"):
+    for name in ("run", "start", "stock.sha256"):
         shutil.copyfile(TOOLS / name, runtime / name)
-    for name in ("run", "full-scan.sh", "first-scan.sh"):
+    for name in ("run", "start"):
         (runtime / name).chmod(0o755)
+    shutil.copytree(TOOLS / "gateway", runtime / "gateway",
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     shutil.copytree(TOOLS / "web", runtime / "web")
     if not (runtime / "web/avplayer/avplayer.js").is_file():
         index = runtime / "web/index.html"
@@ -38,11 +40,8 @@ def install(original, root, bridge, hostname):
             '<script src="/avplayer/avplayer.js" defer></script>\n', ''))
     shutil.copyfile(bridge, runtime / "bridge")
     (runtime / "bridge").chmod(0o755)
-    (runtime / "services.jsonl").write_text("")
-    launcher = runtime / "service-run"
-    launcher.write_text("#!/bin/sh\ncd /home/admin/stapi-lab || exit 1\n"
-                        f"exec /usr/bin/python3 -u service.py --channels services.jsonl --base-url http://{hostname}:8080 --tuner 0 >>service.log 2>&1\n")
-    launcher.chmod(0o755)
+    state = root / "var/lib/vbox-tv"
+    state.mkdir(mode=0o700, parents=True)
+    (state / "services.jsonl").touch()
     with (root / "etc/inittab").open("a") as out:
-        out.write("::respawn:/home/admin/stapi-lab/service-run\n")
-        out.write("::once:/home/admin/stapi-lab/first-scan.sh\n")
+        out.write("::respawn:/usr/local/lib/vbox-tv/start\n")

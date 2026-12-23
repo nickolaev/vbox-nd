@@ -27,19 +27,26 @@ class TunerImage(unittest.TestCase):
 
             with patch.object(stapi_image, "FILES", {"table": ("DvbcChannelTable.lst", digest)}), \
                     patch.object(stapi_image.bootstrap, "extract", side_effect=extract):
-                stapi_image.install(path / "firmware", root, bridge, "vbox")
-            runtime = root / "home/admin/stapi-lab"
-            self.assertEqual((runtime / "services.jsonl").read_bytes(), b"")
-            self.assertFalse((runtime / "first-scan.complete").exists())
-            self.assertTrue((runtime / "first-scan.sh").stat().st_mode & 0o111)
-            self.assertTrue((runtime / "browser_ts.py").is_file())
+                stapi_image.install(path / "firmware", root, bridge)
+            runtime = root / "usr/local/lib/vbox-tv"
+            state = root / "var/lib/vbox-tv"
+            self.assertEqual((state / "services.jsonl").read_bytes(), b"")
+            self.assertFalse((state / "first-scan.complete").exists())
+            self.assertTrue((runtime / "start").stat().st_mode & 0o111)
+            self.assertTrue((runtime / "gateway/browser_ts.py").is_file())
+            self.assertEqual(state.stat().st_mode & 0o777, 0o700)
+            self.assertFalse((state / "gateway.pem").exists())
+            for name in ("web/login.html", "web/login.js", "web/player.js", "gateway/__main__.py",
+                         "gateway/server.py", "gateway/auth.py", "gateway/scan.py", "gateway/tuner.py",
+                         "gateway/live.py"):
+                self.assertTrue((runtime / name).is_file(), name)
             self.assertTrue((runtime / "web/mpegts.min.js").is_file())
             self.assertTrue((runtime / "web/mpegts.LICENSE").is_file())
             self.assertEqual((runtime / "web/avplayer").exists(),
                              (stapi_image.TOOLS / "web/avplayer").exists())
             self.assertEqual('/avplayer/avplayer.js' in (runtime / "web/index.html").read_text(),
                              (runtime / "web/avplayer/avplayer.js").is_file())
-            self.assertIn("::once:/home/admin/stapi-lab/first-scan.sh",
+            self.assertIn("::respawn:/usr/local/lib/vbox-tv/start",
                           (root / "etc/inittab").read_text())
 
 

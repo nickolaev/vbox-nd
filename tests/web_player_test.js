@@ -6,7 +6,7 @@ function element(id) {
   if (!elements.has(id)) elements.set(id, {value:'', hidden:false, textContent:'', events:{},
     addEventListener(name, fn) { this.events[name] = fn; },
     append(...items){ (this.children ||= []).push(...items); }, replaceChildren(){ this.children = []; },
-    pause(){}, load(){}, removeAttribute(){}, canPlayType(){ return ''; }});
+    focus(){}, pause(){}, load(){}, removeAttribute(){}, canPlayType(){ return ''; }});
   return elements.get(id);
 }
 const mpegts = {Events:{ERROR:'error'}, isSupported:()=>true, createPlayer(config) {
@@ -31,7 +31,10 @@ const window = {mpegts, AVPlayer, addEventListener(name, fn){windowEvents[name] 
 const context = vm.createContext({window, mpegts, AVPlayer, location:{hostname:'vbox'},
   document:{getElementById:element, createElement:()=>element(Symbol()), addEventListener(){}},
   fetch:()=>new Promise(()=>{}), setInterval(){}, confirm(){return false;}, console});
-vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), context);
+const web = require('node:path').dirname(process.argv[2]);
+for (const name of ['player.js', 'app.js']) {
+  vm.runInContext(fs.readFileSync(web + '/' + name, 'utf8'), context);
+}
 const select = c => { context.channel = c; return vm.runInContext('selectChannel(channel)', context); };
 const compatible = {frequency_khz:314000, service_id:2022, name:'Test', streams:[{type:27},{type:15}]};
 context.catalogue = [compatible, {...compatible, service_id:2023, name:'Other', streams:[{type:99}]}];
@@ -103,5 +106,76 @@ delete window.AVPlayer;
 await select({...compatible, streams:[{type:2},{type:3}]});
 assert.match(element('playback-note').textContent, /available decoders/i);
 assert.equal(softwarePlayers.length, 1);
+// Some decoders report an error synchronously during teardown.
+await select(compatible);
+const prior = players.at(-1);
+prior.destroy = () => { prior.error(); prior.destroyed = true; };
+await Promise.all([select(compatible), select({...compatible, service_id:2200})]);
+assert.equal(prior.destroyed, true);
+assert.equal(players.at(-1).config.url, '/browser/314000/2200');
+assert.equal(players.length, 7);
+
+const calls = [];
+let status = 200, redirected = false, device = {};
+context.location.replace = path => { assert.equal(path, '/'); redirected = true; };
+context.fetch = async (path, opts) => {
+  if (opts.method === 'POST') calls.push([path, JSON.parse(opts.body)]);
+  return {status, ok:status < 400, json:async () => path === '/channels.json' ? [compatible] : device};
+};
+await vm.runInContext('update()', context);
+assert.equal(element('scan').disabled, false);
+assert.equal(element('reboot').disabled, true);
+await element('scan').events.click();
+assert.deepEqual(calls.pop(), ['/api/scan', {}]);
+element('udp-port').value = '80';
+await element('udp-start').events.click();
+assert.equal(calls.length, 0);
+assert.equal(players.at(-1).destroyed, false);
+device = {udp_active:true, tuner_busy:true};
+element('udp-port').value = '1234';
+await element('udp-start').events.click();
+assert.equal(players.at(-1).destroyed, true);
+assert.deepEqual(calls.pop(), ['/api/udp', {channel:'314000/2200', port:1234}]);
+assert.equal(element('udp-stop').hidden, false);
+assert.equal(element('scan').disabled, true);
+await select(compatible);
+assert.equal(players.length, 7, 'active UDP suppresses browser autoplay');
+device = {};
+await element('udp-stop').events.click();
+assert.equal(element('udp-stop').hidden, true);
+assert.deepEqual(calls.pop(), ['/api/udp/stop', {}]);
+status = 401;
+await vm.runInContext('update()', context);
+assert.equal(redirected, true);
+redirected = false;
+status = 200;
+await element('logout').events.click();
+assert.deepEqual(calls.pop(), ['/api/logout', {}]);
+assert.equal(redirected, true);
+
+redirected = false;
+const login = vm.createContext({document:context.document, location:context.location, fetch:context.fetch, TextEncoder});
+vm.runInContext(fs.readFileSync(web + '/login.js', 'utf8'), login);
+const submit = () => element('login').events.submit({preventDefault(){}});
+element('change').hidden = true;
+element('password').value = 'wrong';
+status = 401;
+await submit();
+assert.deepEqual(calls.pop(), ['/api/login', {password:'wrong'}]);
+assert.equal(element('password').value, '');
+assert.match(element('login-error').textContent, /Incorrect/);
+element('password').value = 'old';
+status = 409;
+await submit();
+assert.deepEqual(calls.pop(), ['/api/login', {password:'old'}]);
+assert.equal(element('change').hidden, false);
+element('new-password').value = 'a new passphrase';
+await submit();
+assert.equal(calls.length, 0, 'must confirm new password');
+element('confirmation').value = 'a new passphrase';
+status = 200;
+await submit();
+assert.deepEqual(calls.pop(), ['/api/login', {password:'old', new_password:'a new passphrase'}]);
+assert.equal(redirected, true);
 }
 run().catch(e => { console.error(e); process.exitCode = 1; });

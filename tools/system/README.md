@@ -39,11 +39,13 @@ tmpfs so the production partition discovery and pivot_root path run.
 
 A test-only BusyBox init action checks the hostname, verifies that TCP port
 23 has no listener on either boot, and tests the SSH chroot's kernel random
-device, password SSH to guest
-loopback, sudo, APT startup, dpkg audit, and native compilation and execution
-of a C program. The harness checks the MBR and ext2 sizes directly. It then
+device. Plain images change the expired admin password over interactive
+loopback SSH. Tuner images do so through the installed HTTPS service, verifying
+its certificate on both boots. Both paths check a fresh SSH login, sudo, APT
+startup and dpkg audit.
+With GCC installed it also compiles and executes a C program. The harness checks the MBR and ext2 sizes directly. It then
 boots the same test disk again with more tail space, verifies that the
-SSH key and program persisted, and checks that expansion did not run again.
+SSH key, changed password and any compiled program persisted, and checks that expansion did not run again.
 No guest NIC is attached. This does not test the actual bootloader handoff,
 USB timing, real DHCP server, vendor module loading, or sid compatibility
 with the stock 3.4 kernel.
@@ -67,7 +69,7 @@ disk. It passes `ro` to reproduce the stock kernel's initial read-only
 mount. The bootstrap must remount ram0 writable to record its loop device
 and shutdown action. The harness injects an init action into the test
 copy of the inner ext2 filesystem. Two boots test password SSH on
-loopback, sudo, compilation,
+loopback, sudo, optional compilation,
 host-key persistence, the private FAT mount, and shutdown through the real
 PID 1 restart action. Each run checks the unchanged MBR and clean ext2
 superblock. Additional disposable trials remove or truncate the FAT file,

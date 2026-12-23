@@ -21,9 +21,9 @@ jobs:
         run: python3 scripts/check_public_history.py
       - name: Check browser code and test prerequisites
         run: |
-          node --check tools/stapi/web/app.js
-          for tool in cc mke2fs e2fsck resize2fs; do command -v "$tool"; done
+          for script in app player login; do node --check "tools/stapi/web/$script.js"; done
+          for tool in openssl cc mke2fs e2fsck resize2fs; do command -v "$tool"; done
       - name: Run tests without firmware
         run: make test
       - name: Cross-compile the SH4 helpers without firmware
-        run: make debian-grow debian-tuner
+        run: make debian-grow debian-tuner debian-tuner-test

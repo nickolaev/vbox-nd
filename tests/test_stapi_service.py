@@ -1,344 +1,227 @@
-import importlib.util
-import io
+"""Loopback HTTPS tests of the real router, cookies, controls and stream paths."""
+import base64
+from contextlib import ExitStack
+from http.client import HTTPSConnection
 import json
 from pathlib import Path
+import socket
+import ssl
+import sys
 import tempfile
 import threading
 import unittest
-import sys
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/stapi"))
-spec = importlib.util.spec_from_file_location(
-    "stapi_service", Path(__file__).resolve().parents[1] / "tools/stapi/service.py"
-)
-service = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(service)
+from gateway import auth, device, live, server, tuner
+from gateway.__main__ import context
+
+ROW = dict(frequency_khz=482000, service_id=2, name="Test\nTV", pids=[0, 17, 60])
+STREAM = "/stream/482000/2"
 
 
+@unittest.skipUnless(Path("/usr/bin/openssl").exists(), "OpenSSL required")
 class ServiceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        cls.tls = context(root, "vbox")
+        cls.client_tls = ssl.create_default_context(cafile=str(root / "gateway.pem"))
+
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.path = Path(self.tmp.name) / "channels.jsonl"
-        self.row = dict(frequency_khz=482000, service_id=2, name="Test\nTV",
-                        pids=[0, 17, 60], modulation=4, symbol_rate=6875)
-        self.path.write_text(json.dumps(self.row) + "\n")
-        self.server = type("Server", (), {})()
-        self.server.channels = service.load_channels(self.path)
-        self.server.channel_path = self.path
-        self.server.base_url = "http://vbox:8080"
-        self.server.tuner = 0
-        self.server.busy = threading.Lock()
-        self.server.active = None
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        state = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        self.device = device.Device(state)
+        self.device.channels = {"482000/2": ROW}
+        self.reboot = threading.Event()
+        self.server = stack.enter_context(server.Server(("127.0.0.1", 0), self.device,
+                                                       "https://vbox:8080", self.tls,
+                                                       reboot=self.reboot.set))
+        self.peer = self.server.server_address
+        self.shadow = stack.enter_context(patch.object(auth, "account", return_value=(b"secret", False)))
+        stack.enter_context(patch.object(auth, "matches", side_effect=lambda a, b: a == b))
+        stack.enter_context(patch.object(server.Handler, "log_message"))
+        self.cookie = ""
+        thread = threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True)
+        thread.start()
+        stack.callback(thread.join)
+        stack.callback(self.server.shutdown)
 
-    def handler(self, path, output):
-        handler = service.Handler.__new__(service.Handler)
-        handler.path, handler.server, handler.wfile = path, self.server, output
-        handler.connection = type("Connection", (), {"settimeout": lambda self, value: None})()
-        handler.send_response = lambda status: None
-        handler.send_header = lambda *args: None
-        handler.end_headers = lambda: None
-        return handler
-
-    def test_playlist_uses_reachable_url_and_sanitizes_name(self):
-        output = io.BytesIO()
-        self.handler("/playlist.m3u", output).do_GET()
-        self.assertIn(b"#EXTINF:-1,Test TV\nhttp://vbox:8080/stream/482000/2\n",
-                      output.getvalue())
-
-    def test_browser_decoder_assets_are_allowlisted_and_typed(self):
-        output = io.BytesIO()
-        handler = self.handler("/avplayer/decode/mp3.wasm", output)
-        headers = {}
-        handler.send_header = lambda name, value: headers.update({name: value})
-        with patch.object(service.Path, "read_bytes", return_value=b"\0asm-test"):
-            handler.do_GET()
-        self.assertEqual(headers["Content-Type"], "application/wasm")
-        self.assertTrue(output.getvalue().startswith(b"\0asm"))
-        handler = self.handler("/avplayer/../service.py", io.BytesIO())
-        errors = []
-        handler.send_error = lambda code, *args: errors.append(code)
-        handler.do_GET()
-        self.assertEqual(errors, [404])
-
-    def test_missing_and_empty_catalogue_reload(self):
-        self.path.unlink()
-        self.assertEqual(service.load_channels(self.path), {})
-        output = io.BytesIO()
-        self.handler("/playlist.m3u", output).do_GET()
-        self.assertEqual(output.getvalue(), b"#EXTM3U\n")
-        self.path.write_text(json.dumps(self.row) + "\n")
-        output = io.BytesIO()
-        self.handler("/playlist.m3u", output).do_GET()
-        self.assertIn(b"Test TV", output.getvalue())
-        self.path.write_text("")
-        output = io.BytesIO()
-        self.handler("/playlist.m3u", output).do_GET()
-        self.assertEqual(output.getvalue(), b"#EXTM3U\n")
-
-    def test_scan_blocks_stream(self):
-        handler = self.handler("/stream/482000/2", io.BytesIO())
-        errors = []
-        handler.send_error = lambda code, *args: errors.append(code)
-        with patch.object(service.Path, "exists", return_value=True), \
-                patch.object(service.subprocess, "Popen") as popen:
-            handler.do_GET()
-        self.assertEqual(errors, [503])
-        popen.assert_not_called()
-
-    def test_browser_stream_selects_and_normalizes_program(self):
-        row = {**self.row, "pmt_pid": 200, "pcr_pid": 60,
-               "streams": [{"pid": 60, "type": 27}, {"pid": 61, "type": 15},
-                           {"pid": 62, "type": 3}]}
-        self.path.write_text(json.dumps(row) + "\n")
-        pat = bytes([0x47, 0x40, 0x00, 0x10]) + bytes(184)
-        pmt = bytes([0x47, 0x40, 200, 0x10]) + bytes(184)
-        media = bytes([0x47, 0x00, 60, 0x10]) + bytes(184)
-        class Pipe:
-            def read(self, size): return pat
-            def fileno(self): return 3
-            def close(self): pass
-        class Process:
-            pid = 77
-            stdout = Pipe()
-            def poll(self): return 0
-            def wait(self, timeout=None): return 0
-        output = io.BytesIO()
-        handler = self.handler("/browser/482000/2", output)
-        with patch.object(service.Path, "exists", return_value=False), \
-                patch.object(service.subprocess, "Popen", return_value=Process()) as popen, \
-                patch.object(service.select, "select", return_value=([1], [], [])), \
-                patch.object(service.os, "read", side_effect=[pmt[:50], pmt[50:] + media, b""]):
-            handler.do_GET()
-        self.assertEqual(popen.call_args.args[0][1:], ["capture", "0", "482000", "0", "0", "200", "60", "61"])
-        expected = service.BrowserTS(row)
-        self.assertEqual(output.getvalue(), expected.feed(pat + pmt + media))
-        self.assertFalse(self.server.busy.locked())
-
-    def test_browser_stream_rejects_unsupported_channel(self):
-        handler = self.handler("/browser/482000/2", io.BytesIO())
-        errors = []
-        handler.send_error = lambda code, *args: errors.append(code)
-        with patch.object(service.subprocess, "Popen") as popen:
-            handler.do_GET()
-        self.assertEqual(errors, [415])
-        popen.assert_not_called()
-
-    def test_browser_stream_waits_for_previous_tuner_shutdown(self):
-        row = {**self.row, "pmt_pid": 200, "pcr_pid": 60,
-               "streams": [{"pid": 60, "type": 27}, {"pid": 61, "type": 15}]}
-        self.path.write_text(json.dumps(row) + "\n")
-        handler = self.handler("/browser/482000/2", io.BytesIO())
-        errors = []
-        handler.send_error = lambda code, *args: errors.append(code)
-        with patch.object(service.Path, "exists", return_value=False), \
-                patch.object(service.subprocess, "Popen") as popen:
-            class Busy:
-                def acquire(self, **kwargs):
-                    self.kwargs = kwargs
-                    return False
-            self.server.busy = Busy()
-            handler.do_GET()
-        self.assertEqual(self.server.busy.kwargs, {"timeout": 25})
-        self.assertEqual(errors, [503])
-        popen.assert_not_called()
-
-    def test_scan_status_reads_first_boot_and_fallback(self):
-        first = self.path.with_name("first-scan.status")
-        full = self.path.with_name("full-scan.status")
-        for filename, value in ((full, "complete"), (first, "partial")):
-            filename.write_text(value + "\n")
-            output = io.BytesIO()
-            self.handler("/scan-status", output).do_GET()
-            self.assertEqual(json.loads(output.getvalue())["status"], value)
-
-    def test_invalid_channel_and_duplicate_are_rejected(self):
-        for update in ({"frequency_khz": 10}, {"pids": [0, 0]},
-                       {"pids": [8191]}, {"modulation": 7}, {"symbol_rate": 999}):
-            self.path.write_text(json.dumps({**self.row, **update}) + "\n")
-            with self.subTest(update=update), self.assertRaises(ValueError):
-                service.load_channels(self.path)
-        self.path.write_text((json.dumps(self.row) + "\n") * 2)
-        with self.assertRaises(ValueError):
-            service.load_channels(self.path)
-
-    def test_disconnect_closes_pipe_before_signaling_and_passes_tuning(self):
-        events = []
-
-        class Pipe:
-            def read(self, size): return bytes(188)
-            def close(self): events.append("close")
-
-        class Process:
-            pid = 77
-            stdout = Pipe()
-            def poll(self): return None
-            def wait(self, timeout=None): events.append("wait")
-
-        class Disconnected:
-            def write(self, data): raise BrokenPipeError()
-
-        handler = self.handler("/stream/482000/2", Disconnected())
-        with patch.object(service.subprocess, "Popen", return_value=Process()) as popen, \
-                patch.object(service.select, "select", return_value=([1], [], [])), \
-                patch.object(service.os, "killpg", side_effect=lambda *args: events.append("signal")):
-            handler.do_GET()
-        self.assertEqual(events, ["close", "signal", "wait"])
-        self.assertFalse(self.server.busy.locked())
-        self.assertIsNone(self.server.active)
-        self.assertEqual(popen.call_args.kwargs["env"]["STAPI_MODULATION"], "4")
-        self.assertEqual(popen.call_args.kwargs["env"]["STAPI_SYMBOL_RATE"], "6875")
-        self.assertEqual(popen.call_args.args[0][1:], ["capture", "0", "482000", "0", "0", "17", "60"])
-
-    def scan_handler(self):
-        output = io.BytesIO()
-        handler = self.handler("/api/scan", output)
-        handler.client_address = ("127.0.0.1", 1234)
-        handler.headers = {"Host": "localhost:8081", "Origin": "http://localhost:8081",
-                           "Content-Type": "application/json", "Content-Length": "2"}
-        handler.rfile = io.BytesIO(b"{}")
-        handler.codes = []
-        handler.send_error = lambda code, *args: handler.codes.append(code)
-        handler.send_response = lambda code: handler.codes.append(code)
-        return handler
-
-    def test_scan_rejects_remote_and_cross_origin_requests(self):
-        cases = [
-            ("peer", "192.168.1.1"),
-            ("Host", "vbox.local:8080"),
-            ("Origin", "http://evil.example"),
-            ("Origin", "http://127.0.0.1:8081"),
-            ("Content-Type", "text/plain"),
-        ]
-        for field, value in cases:
-            with self.subTest(field=field, value=value):
-                handler = self.scan_handler()
-                if field == "peer":
-                    handler.client_address = (value, 1234)
-                else:
-                    handler.headers[field] = value
-                with patch.object(service.subprocess, "Popen") as popen:
-                    handler.do_POST()
-                self.assertEqual(handler.codes, [403])
-                popen.assert_not_called()
-        handler = self.scan_handler()
-        handler.path = "/api/reboot"
-        handler.do_POST()
-        self.assertEqual(handler.codes, [400])
-
-    def reboot_handler(self):
-        handler = self.scan_handler()
-        handler.path = "/api/reboot"
-        body = b'{"confirm":"reboot"}'
-        handler.rfile = io.BytesIO(body)
-        handler.headers["Content-Length"] = str(len(body))
-        return handler
-
-    def test_reboot_rejects_remote_or_wrong_confirmation(self):
-        handler = self.reboot_handler()
-        handler.client_address = ("192.168.1.1", 1)
-        with patch.object(service.subprocess, "Popen") as popen:
-            handler.do_POST()
-        self.assertEqual(handler.codes, [403])
-        popen.assert_not_called()
-        handler = self.reboot_handler()
-        handler.headers["Origin"] = "http://evil.example"
-        handler.do_POST()
-        self.assertEqual(handler.codes, [403])
-        handler = self.reboot_handler()
-        handler.rfile = io.BytesIO(b'{"confirm":"restart"}')
-        handler.headers["Content-Length"] = "21"
-        handler.do_POST()
-        self.assertEqual(handler.codes, [400])
-
-    def test_reboot_busy_and_acknowledgement_before_launch(self):
-        handler = self.reboot_handler()
-        with patch.object(service.Path, "exists", return_value=True), \
-                patch.object(service.subprocess, "Popen") as popen:
-            handler.do_POST()
-        self.assertEqual(handler.codes, [503])
-        popen.assert_not_called()
-        handler = self.reboot_handler()
-        self.server.busy.acquire()
+    def request(self, path, body=None, **headers):
+        client = HTTPSConnection(*self.peer, timeout=5, context=self.client_tls)
         try:
-            with patch.object(service.Path, "exists", return_value=False):
-                handler.do_POST()
-            self.assertEqual(handler.codes, [503])
+            if self.cookie:
+                headers.setdefault("Cookie", self.cookie)
+            if body is not None:
+                headers.setdefault("Host", "vbox:8080")
+                headers.setdefault("Origin", "https://" + headers["Host"])
+                headers.setdefault("Content-Type", "application/json")
+                if not isinstance(body, bytes):
+                    body = json.dumps(body).encode()
+            client.request("GET" if body is None else "POST", path, body, headers)
+            response = client.getresponse()
+            self.headers = response.headers
+            return response.status, response.read()
         finally:
-            self.server.busy.release()
-        handler = self.reboot_handler()
-        waited = threading.Event()
+            client.close()
 
-        class Process:
-            def wait(self):
-                waited.set()
+    def login(self):
+        self.assertEqual(self.request("/api/login", {"password": "secret"})[0], 200)
+        value = self.headers["Set-Cookie"]
+        for flag in ("Secure", "HttpOnly", "SameSite=Strict", "Path=/"):
+            self.assertIn(flag, value)
+        self.cookie = value.split(";")[0]
 
-        def launch(*args, **kwargs):
-            self.assertEqual(handler.codes, [202])
-            self.assertEqual(handler.wfile.getvalue(), b'{"rebooting":true}')
-            self.assertEqual(args[0], ["/sbin/reboot"])
-            self.assertEqual(kwargs, {"start_new_session": True})
-            return Process()
+    def test_authentication_boundary_and_logout(self):
+        self.assertIn(b'form class="panel" id="login"', self.request("/")[1])
+        for path in ("/login.js", "/style.css"):
+            self.assertEqual(self.request(path)[0], 200)
+        for path in ("/api/status", "/channels.json", "/scan-status", "/playlist.m3u",
+                     "/app.js", "/player.js", STREAM, "/browser/482000/2"):
+            self.assertEqual(self.request(path)[0], 401, path)
+        for path in ("/api/scan", "/api/udp", "/api/udp/stop", "/api/reboot"):
+            self.assertEqual(self.request(path, {}, Host="localhost:8080")[0], 401)
+        self.assertEqual(self.request("/api/login", {"password": "wrong"})[0], 401)
+        self.login()
+        self.assertIn(b"Force rescan", self.request("/")[1])
+        self.assertEqual(json.loads(self.request("/channels.json")[1]), [ROW])
+        self.assertEqual(json.loads(self.request("/api/status")[1])["channel_count"], 1)
+        self.assertEqual(self.request("/api/logout", {})[0], 200)
+        self.assertIn("Max-Age=0", self.headers["Set-Cookie"])
+        self.assertEqual(self.request("/channels.json")[0], 401)
 
-        with patch.object(service.Path, "exists", return_value=False), \
-                patch.object(service.subprocess, "Popen", side_effect=launch):
-            handler.do_POST()
-        self.assertTrue(waited.wait(5))
-        self.assertTrue(self.server.busy.acquire(timeout=5))
-        self.server.busy.release()
+    def test_password_change_required_before_any_access(self):
+        self.shadow.return_value = (b"secret", True)
+        self.assertEqual(self.request("/api/login", {"password": "secret"})[0], 409)
+        self.assertIsNone(self.headers["Set-Cookie"])
+        self.assertEqual(self.request("/api/login", {"password": "secret", "new_password": "x"})[0], 422)
+        self.assertEqual(self.request("/playlist.m3u", Authorization=self.basic())[0], 401)
+        self.shadow.side_effect = [(b"secret", True), (b"new-password", False)]
+        with patch.object(auth, "change_expired", return_value=True):
+            self.assertEqual(self.request("/api/login", {"password": "secret",
+                                                         "new_password": "new-password"})[0], 200)
+        self.assertIn("Secure", self.headers["Set-Cookie"])
 
-    def test_scan_validates_body_and_rejects_busy(self):
-        for payload, length, code in ((b'{"x":1}', "7", 400),
-                                      (b"{}", "bad", 400),
-                                      (b"", "1025", 413)):
-            handler = self.scan_handler()
-            handler.rfile = io.BytesIO(payload)
-            handler.headers["Content-Length"] = length
-            handler.do_POST()
-            self.assertEqual(handler.codes, [code])
-        handler = self.scan_handler()
-        self.server.busy.acquire()
-        try:
-            with patch.object(service.Path, "exists", return_value=False):
-                handler.do_POST()
-            self.assertEqual(handler.codes, [503])
-        finally:
-            self.server.busy.release()
-        handler = self.scan_handler()
-        with patch.object(service.Path, "exists", return_value=True):
-            handler.do_POST()
-        self.assertEqual(handler.codes, [503])
+    def basic(self):
+        return "Basic " + base64.b64encode(b"admin:secret").decode()
 
-    def test_scan_reaps_child_and_releases_lock(self):
-        finished = threading.Event()
-        release = threading.Event()
+    def test_vlc_basic_limited_to_media(self):
+        self.assertEqual(self.request("/playlist.m3u")[0], 401)
+        self.assertIn("Basic", self.headers["WWW-Authenticate"])
+        self.assertEqual(self.request("/playlist.m3u", Authorization=self.basic()),
+                         (200, b"#EXTM3U\n#EXTINF:-1,Test TV\nhttps://vbox:8080/stream/482000/2\n"))
+        self.assertEqual(self.request("/api/status", Authorization=self.basic())[0], 401)
+        self.assertEqual(self.request("/api/scan", {}, Authorization=self.basic())[0], 401)
+        with patch.object(tuner, "packets", side_effect=lambda *_: (p for p in [bytes(188)])):
+            self.assertEqual(self.request(STREAM, Authorization=self.basic()), (200, bytes(188)))
+        self.assertIsNone(self.device.tuner.current)
 
-        class Process:
-            def wait(self):
+    def test_switch_while_previous_capture_is_stalled(self):
+        self.login()
+        self.device.channels["490000/4"] = dict(ROW, frequency_khz=490000, service_id=4)
+        # Pass each request a fresh channel socket, even when the previous
+        # channel stalls. A second bridge process would block on the first step.
+        with tempfile.TemporaryDirectory() as directory:
+            run = Path(directory) / "run"
+            run.write_text(f"""#!{sys.executable}
+import socket, struct, sys
+assert sys.argv[1:] == ['live']
+control = socket.socket(fileno=0)
+for i, freq in enumerate((482000, 490000), 1):
+    tag, fds, _, _ = socket.recv_fds(control, 1, 1)
+    assert tag == b'T'
+    control.sendall(b'R')
+    with socket.socket(fileno=fds[0]) as channel:
+        header = bytearray()
+        while len(header) < 112:
+            block = channel.recv(112 - len(header))
+            assert block, ('incomplete tune request', len(header))
+            header.extend(block)
+        assert struct.unpack('=28I',header) == (freq, 6, 6900, 3, 0, 17, 60) + (0,) * 21
+        channel.sendall(str(i).zfill(188).encode())
+        if i == 1:
+            assert channel.recv(1) == b''
+assert not control.recv(1)
+""")
+            run.chmod(0o755)
+            # Keep the sending descriptor open until the simulated peer has
+            # received it. macOS can discard queued data during this handoff.
+            send_fds = socket.send_fds
+            def transfer(control, data, fds):
+                sent = send_fds(control, data, fds)
+                self.assertEqual(control.recv(1), b"R")
+                return sent
+            first = HTTPSConnection(*self.peer, timeout=5, context=self.client_tls)
+            with patch.object(live, "RUNTIME", Path(directory)), patch.object(socket, "send_fds", transfer):
+                try:
+                    first.request("GET", STREAM, headers={"Cookie": self.cookie})
+                    response = first.getresponse()
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(response.read(188), b"1".zfill(188))
+                    self.assertEqual(self.request("/stream/490000/4"), (200, b"2".zfill(188)))
+                    self.assertEqual(response.read(), b"")
+                finally:
+                    first.close()
+                    self.device.tuner.close()
+
+    def test_browser_assets_and_unsupported_stream(self):
+        self.login()
+        self.assertEqual(self.request("/avplayer/../service.py")[0], 404)
+        with patch.object(Path, "read_bytes", return_value=b"wasm"):
+            self.assertEqual(self.request("/avplayer/decode/mp3.wasm"), (200, b"wasm"))
+        self.assertEqual(self.headers["Content-Type"], "application/wasm")
+        self.assertEqual(self.request("/browser/482000/2")[0], 415)
+
+    def test_scan_busy_and_origin_checks(self):
+        self.login()
+        with patch.object(self.device, "scan") as scan:
+            for headers in ({"Origin": "https://elsewhere"}, {"Origin": "http://vbox:8080"},
+                            {"Content-Type": "text/plain"}):
+                self.assertEqual(self.request("/api/scan", {}, **headers)[0], 403)
+            for payload, code in (({"extra": 1}, 400), (b"bad", 400), (bytes(2049), 413)):
+                self.assertEqual(self.request("/api/scan", payload)[0], code)
+            scan.assert_not_called()
+            started, release = threading.Event(), threading.Event()
+            def wait(lease):
+                started.set()
                 release.wait(5)
-                finished.set()
+            scan.side_effect = wait
+            try:
+                self.assertEqual(self.request("/api/scan", {})[0], 202)
+                self.assertTrue(started.wait(2))
+                self.assertTrue(json.loads(self.request("/scan-status")[1])["running"])
+                self.assertEqual(self.request("/api/scan", {})[0], 503)
+                self.assertEqual(self.request(STREAM)[0], 503)
+                self.assertEqual(self.request("/api/reboot", {"confirm": "reboot"}, Host="localhost:8081")[0], 503)
+            finally:
+                release.set()
+        self.device.tuner.close()
+        self.assertIsNone(self.device.tuner.current)
 
-        handler = self.scan_handler()
-        with patch.object(service.Path, "exists", return_value=False), \
-                patch.object(service.subprocess, "Popen", return_value=Process()) as popen:
-            handler.do_POST()
-            self.assertEqual(handler.codes, [202])
-            self.assertTrue(self.server.busy.locked())
-            self.assertTrue(popen.call_args.kwargs["start_new_session"])
-            release.set()
-            self.assertTrue(finished.wait(5))
-            self.assertTrue(self.server.busy.acquire(timeout=5))
-            self.server.busy.release()
+    def test_reboot_local_only_and_requires_confirmation(self):
+        self.login()
+        self.assertEqual(self.request("/api/reboot", {"confirm": "reboot"})[0], 403)
+        self.assertEqual(self.request("/api/reboot", {}, Host="localhost:8081")[0], 400)
+        self.assertFalse(self.reboot.is_set())
+        self.assertEqual(self.request("/api/reboot", {"confirm": "reboot"}, Host="localhost:8081")[0], 202)
+        self.assertTrue(self.reboot.wait(2))
 
-    def test_scan_launch_failure_releases_lock(self):
-        handler = self.scan_handler()
-        with patch.object(service.Path, "exists", return_value=False), \
-                patch.object(service.subprocess, "Popen", side_effect=OSError):
-            handler.do_POST()
-        self.assertEqual(handler.codes, [500])
-        self.assertFalse(self.server.busy.locked())
-
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_udp_target_and_stop(self):
+        self.login()
+        payload = {"channel": "482000/2", "port": 1234}
+        for invalid in ({"port": 80}, {"port": 65536}, {"port": True}, {"host": "elsewhere"}):
+            self.assertEqual(self.request("/api/udp", {**payload, **invalid})[0], 400)
+        started = threading.Event()
+        def send(lease, row, address, valid):
+            started.set()
+            lease.stop.wait(5)
+        with patch.object(tuner, "send_udp", side_effect=send) as output:
+            self.assertEqual(self.request("/api/udp", payload)[0], 202)
+            self.assertTrue(started.wait(2))
+            self.assertEqual(output.call_args.args[2], ("127.0.0.1", 1234))
+            self.assertTrue(json.loads(self.request("/api/status")[1])["udp_active"])
+            self.assertEqual(self.request("/api/udp/stop", {})[0], 200)
+            self.assertTrue(output.call_args.args[0].stop.is_set())

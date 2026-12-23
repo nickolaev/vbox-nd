@@ -55,7 +55,13 @@ class Debian(unittest.TestCase):
                     (root / name).mkdir(parents=True)
                 (root / "etc/vbox-packages").write_text((debian.TOOLS / "packages").read_text())
                 (root / "etc/vbox-applets").write_text("init udhcpc getty reboot halt poweroff")
+                shadow = root / "etc/shadow"
+                original = "root:!:19000:0:99999:7:::\nadmin:$y$hash:20700:0:99999:7:::\n"
+                shadow.write_text(original)
+                shadow.chmod(0o640)
                 debian.configure(root, "lab-01", grow, file_root)
+                self.assertEqual(shadow.read_text(), original.replace(":20700:", ":0:"))
+                self.assertEqual(shadow.stat().st_mode & 0o777, 0o640)
                 self.assertEqual((root / "etc/vbox-swap-mib").exists(), not file_root)
                 self.assertEqual((root / "usr/local/sbin/vbox-swap").exists(), not file_root)
                 if not file_root:
@@ -70,10 +76,33 @@ class Debian(unittest.TestCase):
                 policy = (root / "etc/ssh/sshd_config.d/00-vbox.conf").read_text()
                 self.assertIn("PermitRootLogin no", policy)
                 self.assertIn("AllowUsers admin", policy)
+                self.assertIn("UsePAM yes", policy)
+                self.assertIn("PasswordAuthentication yes", policy)
                 startup = (root / "usr/local/sbin/vbox-start").read_text()
                 self.assertIn('-x "hostname:$(hostname)"', startup)
                 self.assertIn("/usr/sbin/sshd", startup)
                 self.assertNotIn("telnetd", startup + (root / "etc/inittab").read_text())
+
+    def test_expiry_requires_one_configured_account(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shadow = Path(tmp) / "shadow"
+            row = "admin:$y$hash:0:0:99999:7:::\n"
+            shadow.write_text(row)
+            debian.expire_admin(shadow)
+            self.assertEqual(shadow.read_text(), row)
+            for invalid in ("", row * 2, row.replace("$y$hash", "!"), row.replace("$y$hash", "")):
+                shadow.write_text(invalid)
+                with self.assertRaises(ValueError):
+                    debian.expire_admin(shadow)
+                self.assertEqual(shadow.read_text(), invalid)
+
+    def test_package_sets(self):
+        base = (debian.TOOLS / "packages").read_text().splitlines()
+        dev = (debian.TOOLS / "packages-dev").read_text().splitlines()
+        self.assertTrue({"passwd", "libpam-modules", "openssl", "openssh-server",
+                         "ca-certificates", "python3", "net-tools"} <= set(base))
+        self.assertTrue({"build-essential", "gdb", "pkg-config"} <= set(dev))
+        self.assertEqual(len(set(base + dev)), len(base + dev))
 
     def test_lease(self):
         with tempfile.TemporaryDirectory() as tmp:
