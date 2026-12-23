@@ -109,7 +109,7 @@ debian-grow: qemu-setup
 # Optional TV gateway for the partitioned Debian image.
 debian-tuner: qemu-setup
 	mkdir -p "$(DEBIAN_CACHE)/tuner"
-	docker run --rm --network none --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/work:ro" -v "$(CACHE_DIR):/cache" vbox-nd-qemu:local sh -ec 'sh4-linux-gnu-gcc -std=gnu11 -Wall -Wextra -Werror -O0 -rdynamic tools/stapi/bridge.c -ldl -pthread -o /cache/tuner/bridge'
+	docker run --rm --network none --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/work:ro" -v "$(CACHE_DIR):/cache" vbox-nd-qemu:local make -C tools/stapi OUT=/cache/tuner
 
 debian-tuner-test:
 	DEBIAN_CACHE="$(DEBIAN_CACHE)" sh tools/stapi/check.sh
