@@ -96,7 +96,7 @@ class TunerImage(unittest.TestCase):
             self.assertTrue((runtime / "gateway/browser_ts.py").is_file())
             self.assertEqual(state.stat().st_mode & 0o777, 0o700)
             self.assertFalse((state / "gateway.pem").exists())
-            for name in ("web/login.html", "web/login.js", "web/player.js", "gateway/__main__.py",
+            for name in ("web/login.html", "web/login.js", "web/player.js", "web/fast-player.js", "web/ts-demux.js", "web/mp2.js", "gateway/__main__.py",
                          "gateway/server.py", "gateway/auth.py", "gateway/scan.py", "gateway/tuner.py",
                          "gateway/live.py"):
                 self.assertTrue((runtime / name).is_file(), name)

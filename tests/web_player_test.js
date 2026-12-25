@@ -30,7 +30,7 @@ AVPlayer.IOLoader = {CustomIOLoader:class {}, FetchIOLoader:class {
 const window = {mpegts, AVPlayer, addEventListener(name, fn){windowEvents[name] = fn;}};
 const context = vm.createContext({window, mpegts, AVPlayer, location:{hostname:'vbox'},
   document:{getElementById:element, createElement:()=>element(Symbol()), addEventListener(){}},
-  fetch:()=>new Promise(()=>{}), setInterval(){}, confirm(){return false;}, console});
+  fetch:()=>new Promise(()=>{}), performance:{now:()=>1}, setInterval(){}, confirm(){return false;}, console});
 const web = require('node:path').dirname(process.argv[2]);
 for (const name of ['player.js', 'app.js']) {
   vm.runInContext(fs.readFileSync(web + '/' + name, 'utf8'), context);
@@ -152,6 +152,31 @@ status = 200;
 await element('logout').events.click();
 assert.deepEqual(calls.pop(), ['/api/logout', {}]);
 assert.equal(redirected, true);
+
+// Fast playback is constructed in the tap stack and a newer tap destroys it
+// immediately, even before the previous async selection resumes.
+const fastPlayers = [];
+class FakeFastPlayer {
+  static supported(c) { return c.streams.some(s => s.type === 3); }
+  constructor(c, canvas, timing, error, onTiming) { this.error=error; this.onTiming=onTiming; this.timing=timing; fastPlayers.push(this); }
+  start(url) { this.url=url; }
+  destroy() { this.destroyed=true; }
+}
+window.VBoxFastPlayer = context.VBoxFastPlayer = FakeFastPlayer;
+const fastChannel = {...compatible, streams:[{type:27,pid:100},{type:3,pid:101}]};
+const firstFast = select(fastChannel);
+assert.equal(fastPlayers.length, 1, 'audio unlock setup happens synchronously');
+const secondFast = select({...fastChannel, service_id:2201});
+assert.equal(fastPlayers[0].destroyed, true);
+await Promise.all([firstFast, secondFast]);
+assert.equal(fastPlayers[0].url, undefined);
+assert.equal(fastPlayers[1].url, '/stream/314000/2201?fast=1');
+fastPlayers[1].timing.firstFrame = 11; fastPlayers[1].timing.firstSound = 16;
+fastPlayers[1].onTiming();
+assert.match(element('playback-note').textContent, /Picture 10 ms.*Audio scheduled 15 ms/);
+element('stop-playback').events.click();
+assert.equal(fastPlayers[1].destroyed, true);
+delete window.VBoxFastPlayer; delete context.VBoxFastPlayer;
 
 redirected = false;
 const login = vm.createContext({document:context.document, location:context.location, fetch:context.fetch, TextEncoder});

@@ -75,6 +75,7 @@ with subprocess.Popen(sys.argv[1:], stdin=worker, stderr=subprocess.PIPE) as bri
                         assert time.monotonic() < deadline, "buffer never ready"
                         time.sleep(.005)
                     verify_stream(control, tuner, j)
+                    assert reply(control, b"F", [tuner, 10 + tuner * 10 + j, 200 + tuner * 10 + j]) == b""
         log = bridge.communicate(timeout=10)[1].splitlines()
     except BaseException:
         bridge.kill()

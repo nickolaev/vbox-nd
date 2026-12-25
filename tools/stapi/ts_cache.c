@@ -10,6 +10,9 @@
 #define HISTORY_PACKETS (8 * 1024 * 1024 / TS_SIZE)
 #define PMT_PACKETS 6
 #define MAX_AGE_MS 3500
+#define AUDIO_KEY_AGE_MS 2000
+#define ACCESS_POINTS 16
+#define AUDIO_SNAPSHOT_PACKETS 24576
 
 struct access_point {
     uint64_t packet, time;
@@ -33,7 +36,8 @@ struct ts_cache {
     uint8_t pcr[6];
     uint64_t pcr_time;
     int have_pcr;
-    struct access_point candidate, latest;
+    struct access_point candidate, latest, access[ACCESS_POINTS];
+    unsigned access_next, access_count;
     int scanning, sequence, sps, pps, picture_bytes, key;
     uint32_t start_code;
 };
@@ -133,6 +137,7 @@ static void gap(struct ts_cache *c)
      * Preserve the original CC discontinuity for active readers so they
      * can recover on the next broadcast access point. */
     c->latest.length = 0;
+    c->access_count = 0;
     reset_candidate(c);
     c->have_pcr = 0;
     c->pending_count = c->pmt_count = 0;
@@ -193,6 +198,7 @@ static void pmt(struct ts_cache *c, const uint8_t *packet,
                     ((uint32_t)s[end + 1] << 16) | ((uint32_t)s[end + 2] << 8) | s[end + 3];
                 if (c->pmt_count && c->pmt_crc != crc) {
                     c->latest.length = 0;
+                    c->access_count = 0;
                     reset_candidate(c);
                 }
                 c->pmt_crc = crc;
@@ -299,6 +305,9 @@ void ts_cache_push_at(struct ts_cache *c, const uint8_t packet[TS_SIZE], uint64_
             if (start) {
                 if (c->key && c->candidate.length) {
                     c->latest = c->candidate;
+                    c->access[c->access_next] = c->latest;
+                    c->access_next = (c->access_next + 1) % ACCESS_POINTS;
+                    if (c->access_count < ACCESS_POINTS) ++c->access_count;
                     ++c->keyframes;
                     if (c->latest.packet >= c->oldest &&
                         c->next - c->latest.packet < HISTORY_PACKETS) {
@@ -379,4 +388,57 @@ size_t ts_cache_read(struct ts_cache *c, uint64_t *cursor, uint8_t *out, size_t 
     if (count > first) memcpy(out + first * TS_SIZE, c->history, (count - first) * TS_SIZE);
     *cursor += count;
     return count * TS_SIZE;
+}
+
+/* Browser-only snapshot: select the newest valid key at least two seconds old,
+ * or the oldest available key while the cache warms. Normal joins stay unchanged. */
+int ts_cache_begin_audio(struct ts_cache *c, unsigned pid, uint64_t *cursor,
+                         uint64_t *end, uint8_t prefix[TS_PREFIX_SIZE], size_t *len)
+{
+    uint64_t now = milliseconds();
+    if (!c || pid >= 8192 || !c->selected[pid] || !pid || pid == 17 ||
+        pid == c->program.pmt_pid || pid == c->program.video_pid ||
+        pid == c->program.pcr_pid) return -1;
+    if (ts_cache_begin(c, cursor, prefix, len) != 1) return 0;
+    const struct access_point *chosen = &c->latest;
+    for (unsigned i = 0; i < c->access_count; ++i) {
+        unsigned index = (c->access_next + ACCESS_POINTS - 1 - i) % ACCESS_POINTS;
+        const struct access_point *point = &c->access[index];
+        if (!point->length || point->packet < c->oldest || now < point->time ||
+            now - point->time > MAX_AGE_MS) continue;
+        chosen = point;
+        if (now - point->time >= AUDIO_KEY_AGE_MS) break;
+    }
+    *cursor = chosen->packet;
+    *len = chosen->length;
+    memcpy(prefix, chosen->prefix, *len);
+    *end = c->next;
+    if (*end - *cursor > AUDIO_SNAPSHOT_PACKETS) *end = *cursor + AUDIO_SNAPSHOT_PACKETS;
+    fprintf(stderr, "browser audio-ahead sid %u key age ms %llu snapshot packets %llu\n",
+            c->program.sid, (unsigned long long)(now - chosen->time),
+            (unsigned long long)(*end - *cursor));
+    return 1;
+}
+
+/* Return only matching (or nonmatching) packets, limiting scan work per call. */
+size_t ts_cache_read_filtered(struct ts_cache *c, uint64_t *cursor, uint64_t end,
+                              unsigned pid, int match, uint8_t *out, size_t cap)
+{
+    if (*cursor < c->oldest) { ++c->overrun_reads; return SIZE_MAX; }
+    if (end > c->next) end = c->next;
+    size_t written = 0;
+    unsigned scanned = 0;
+    while (*cursor < end && scanned++ < 2048 && cap - written >= TS_SIZE) {
+        unsigned distance = (unsigned)(c->next - *cursor);
+        unsigned pos = c->write_pos + HISTORY_PACKETS - distance;
+        if (pos >= HISTORY_PACKETS) pos -= HISTORY_PACKETS;
+        const uint8_t *packet = c->history + pos * TS_SIZE;
+        unsigned packet_pid = ((packet[1] & 31) << 8) | packet[2];
+        if ((packet_pid == pid) == !!match) {
+            memcpy(out + written, packet, TS_SIZE);
+            written += TS_SIZE;
+        }
+        ++*cursor;
+    }
+    return written;
 }

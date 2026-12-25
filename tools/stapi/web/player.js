@@ -1,10 +1,12 @@
 "use strict";
-let player = null, softwarePlayer = null, playbackGeneration = 0;
+let player = null, softwarePlayer = null, fastPlayer = null, playbackGeneration = 0;
 let cleanup = Promise.resolve();
 let softwareLoader = null, softwareOperation = Promise.resolve();
-const browserCompatible = c => Array.isArray(c.streams) && ((c.streams.some(s => s.type === 27) && c.streams.some(s => s.type === 15) && window.mpegts && mpegts.isSupported()) || (window.AVPlayer && c.streams.some(s => [2,27].includes(s.type)) && c.streams.some(s => [3,4,15].includes(s.type))));
+const browserCompatible = c => Array.isArray(c.streams) && ((window.VBoxFastPlayer && VBoxFastPlayer.supported(c)) || ((c.streams.some(s => s.type === 27) && c.streams.some(s => s.type === 15) && window.mpegts && mpegts.isSupported()) || (window.AVPlayer && c.streams.some(s => [2,27].includes(s.type)) && c.streams.some(s => [3,4,15].includes(s.type)))));
 function stopPlayback(message = "Playback stopped.") {
   playbackGeneration++;
+  if (fastPlayer) { const old = fastPlayer; fastPlayer = null; old.destroy(); }
+  $("fast-video").hidden = true;
   if (player) {
     // Drop ownership before destroy, which can synchronously report errors.
     const old = player;
@@ -25,12 +27,34 @@ function stopPlayback(message = "Playback stopped.") {
   $("playback-note").textContent = message;
   return cleanup;
 }
-async function playChannel(c, key) {
+async function playChannel(c, key, legacy = false) {
   const video = $("video"), generation = playbackGeneration;
   $("playback-note").textContent = "Switching channels…";
+  // Construct before the first await so AudioContext is unlocked by the tap.
+  let fast = null;
+  if (!legacy && window.VBoxFastPlayer && VBoxFastPlayer.supported(c)) {
+    try {
+      fast = new VBoxFastPlayer(c, $("fast-video"), window.vboxPlaybackTiming, reason => {
+        if (fastPlayer !== fast) return;
+        if (reason === "busy") { stopPlayback("The tuner is busy. Stop streaming or wait for the scan to finish."); return; }
+        if (reason === "connection") { stopPlayback("Could not connect to the live stream."); return; }
+        stopPlayback();
+        playChannel(c, key, true);
+      }, () => {
+        const t = window.vboxPlaybackTiming;
+        if (fastPlayer === fast && t.firstFrame != null && t.firstSound != null)
+          $("playback-note").textContent = `Live · Picture ${Math.round(t.firstFrame - t.tap)} ms · Audio scheduled ${Math.round(t.firstSound - t.tap)} ms`;
+      });
+      fastPlayer = fast;
+    } catch (_) { fast = null; }
+  }
   await cleanup;
   if (generation !== playbackGeneration) return;
-  if (!browserCompatible(c)) {
+  if (fast && fastPlayer === fast) {
+    video.hidden = true; $("fast-video").hidden = false;
+    $("stop-playback").hidden = false; $("playback-note").textContent = "Starting live playback…";
+    fast.start(`/stream/${key}?fast=1`);
+  } else if (!browserCompatible(c) || (legacy && !window.AVPlayer && !(c.streams.some(s => s.type === 15) && window.mpegts && mpegts.isSupported()))) {
     $("playback-note").textContent = "This browser cannot play this channel with the available decoders.";
   } else if (c.streams.some(s => s.type === 27) && c.streams.some(s => s.type === 15) && window.mpegts && mpegts.isSupported()) {
     try {

@@ -12,6 +12,7 @@ import time
 
 from .live import LiveBridge
 from .buffered import BufferedBridge
+from .priority import streaming_priority
 
 IDLE_SECONDS = 10
 
@@ -132,7 +133,16 @@ def terminate(process):
         process.wait()
 
 
-def packets(lease, row, normalizer=None, connection=None):
+def packets(lease, row, normalizer=None, connection=None, fast=False):
+    """Keep capture and the caller's HTTP/UDP writes at streaming priority.
+
+    The caller must consume and close this generator on the same thread.
+    """
+    with streaming_priority():
+        yield from _packets(lease, row, normalizer, connection, fast)
+
+
+def _packets(lease, row, normalizer=None, connection=None, fast=False):
     """Reassemble whole TS packets and watch for cancellation during tuning."""
     pids = normalizer.pids if normalizer else row["pids"]
     if lease.stop.is_set():
@@ -141,6 +151,8 @@ def packets(lease, row, normalizer=None, connection=None):
         # Keep browser normalization and continuous UDP on their established
         # live capture path. The historical burst is intended for VLC HTTPS.
         channel = lease.bridge.open_uncached(row, pids)
+    elif fast and isinstance(lease.bridge, BufferedBridge):
+        channel = lease.bridge.open(row, pids, fast=True)
     else:
         channel = lease.bridge.open(row, pids)
     try:

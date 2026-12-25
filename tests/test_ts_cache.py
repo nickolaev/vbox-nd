@@ -70,6 +70,10 @@ int cache_test_clock_gettime(clockid_t clock, struct timespec *ts)
         cls.lib.ts_cache_begin.argtypes = [C.c_void_p, C.POINTER(C.c_uint64),
                                           C.c_void_p, C.POINTER(C.c_size_t)]
         cls.lib.ts_cache_begin.restype = C.c_int
+        cls.lib.ts_cache_begin_audio.argtypes = [C.c_void_p, C.c_uint, C.POINTER(C.c_uint64), C.POINTER(C.c_uint64), C.c_void_p, C.POINTER(C.c_size_t)]
+        cls.lib.ts_cache_begin_audio.restype = C.c_int
+        cls.lib.ts_cache_read_filtered.argtypes = [C.c_void_p, C.POINTER(C.c_uint64), C.c_uint64, C.c_uint, C.c_int, C.c_void_p, C.c_size_t]
+        cls.lib.ts_cache_read_filtered.restype = C.c_size_t
         cls.lib.ts_cache_queued.argtypes = [C.c_void_p, C.c_uint64]
         cls.lib.ts_cache_queued.restype = C.c_size_t
         cls.lib.ts_cache_read.argtypes = [C.c_void_p, C.POINTER(C.c_uint64),
@@ -99,6 +103,101 @@ int cache_test_clock_gettime(clockid_t clock, struct timespec *ts)
         size = C.c_size_t()
         result = self.lib.ts_cache_begin(self.cache, C.byref(cursor), prefix, C.byref(size))
         return result, cursor, prefix.raw[:size.value]
+
+    def test_audio_snapshot_preserves_each_pid_and_excludes_duplicates(self):
+        self.setup_cache(27)
+        self.push(packet(200, 0, pes(b"\0\0\1\x67a\0\0\1\x68b\0\0\1\x65c")))
+        audio1 = packet(201, 0, b"audio one")
+        self.push(audio1)
+        self.push(packet(200, 1, pes(b"\0\0\1\x41next")))
+        audio2 = packet(201, 1, b"audio two")
+        self.push(audio2)
+        start, end = C.c_uint64(), C.c_uint64()
+        prefix, size = C.create_string_buffer(8 * TS), C.c_size_t()
+        self.assertEqual(self.lib.ts_cache_begin_audio(self.cache, 201, C.byref(start), C.byref(end), prefix, C.byref(size)), 1)
+        out = C.create_string_buffer(16 * TS)
+        cur = C.c_uint64(start.value)
+        count = self.lib.ts_cache_read_filtered(self.cache, C.byref(cur), end.value, 201, 1, out, len(out))
+        self.assertEqual(out.raw[:count], audio1 + audio2)
+        cur = C.c_uint64(start.value)
+        count = self.lib.ts_cache_read_filtered(self.cache, C.byref(cur), end.value, 201, 0, out, len(out))
+        packets = [out.raw[i:i+TS] for i in range(0, count, TS)]
+        self.assertTrue(packets)
+        self.assertTrue(all((((p[1] & 31) << 8) | p[2]) != 201 for p in packets))
+        self.assertEqual(self.lib.ts_cache_begin_audio(self.cache, 200, C.byref(start), C.byref(end), prefix, C.byref(size)), -1)
+        self.assertEqual(self.lib.ts_cache_begin_audio(self.cache, 202, C.byref(start), C.byref(end), prefix, C.byref(size)), -1)
+
+    def test_audio_snapshot_missing_audio_and_eviction(self):
+        self.setup_cache(27)
+        self.push(packet(200, 0, pes(b"\0\0\1\x67a\0\0\1\x68b\0\0\1\x65c")))
+        self.push(packet(200, 1, pes(b"\0\0\1\x41next")))
+        start, end = C.c_uint64(), C.c_uint64()
+        prefix, size = C.create_string_buffer(8 * TS), C.c_size_t()
+        self.assertEqual(self.lib.ts_cache_begin_audio(self.cache, 201, C.byref(start), C.byref(end), prefix, C.byref(size)), 1)
+        cur, out = C.c_uint64(start.value), C.create_string_buffer(8 * TS)
+        self.assertEqual(self.lib.ts_cache_read_filtered(self.cache, C.byref(cur), end.value, 201, 1, out, len(out)), 0)
+        self.assertEqual(cur.value, end.value)
+        for i in range(45000):
+            self.push(packet(201, i & 15, b"a"))
+        cur.value = start.value
+        self.assertEqual(self.lib.ts_cache_read_filtered(self.cache, C.byref(cur), end.value, 201, 1, out, len(out)), C.c_size_t(-1).value)
+
+    def test_audio_snapshot_is_bounded_and_invalidated_on_gap(self):
+        self.setup_cache(27)
+        self.push(packet(200, 0, pes(b"\0\0\1\x67a\0\0\1\x68b\0\0\1\x65c")))
+        self.push(packet(200, 1, pes(b"\0\0\1\x41next")))
+        for i in range(26000):
+            self.push(packet(201, i & 15, b"a"))
+        start, end = C.c_uint64(), C.c_uint64()
+        prefix, size = C.create_string_buffer(8 * TS), C.c_size_t()
+        self.assertEqual(self.lib.ts_cache_begin_audio(self.cache, 201, C.byref(start), C.byref(end), prefix, C.byref(size)), 1)
+        self.assertEqual(end.value - start.value, 24576)
+        self.push(packet(201, 1, b"gap"))
+        self.assertEqual(self.lib.ts_cache_begin_audio(self.cache, 201, C.byref(start), C.byref(end), prefix, C.byref(size)), 0)
+
+    def audio_begin(self, pid=201):
+        start, end = C.c_uint64(), C.c_uint64()
+        prefix, size = C.create_string_buffer(8 * TS), C.c_size_t()
+        result = self.lib.ts_cache_begin_audio(self.cache, pid, C.byref(start), C.byref(end), prefix, C.byref(size))
+        return result, start.value, end.value
+
+    def timed_h264_key(self, when, cc):
+        self.lib.cache_test_time(when)
+        self.push(bytes([0x47, 0, 200, 0x20 | (cc & 15), 183, 0x10]) + bytes(6) + bytes([255]) * 176)
+        self.push(packet(200, cc & 15, pes(b"\0\0\1\x67a\0\0\1\x68b\0\0\1\x65c")))
+        self.push(packet(200, (cc + 1) & 15, pes(b"\0\0\1\x41next")))
+        return self.begin()[1].value
+
+    def test_audio_selects_recent_two_second_key_without_changing_normal_join(self):
+        self.setup_cache(27)
+        positions = [self.timed_h264_key(t, 2 * i) for i, t in enumerate((1000, 2000, 2500, 3000, 3500, 4500))]
+        self.lib.cache_test_time(5000)
+        self.assertEqual(self.audio_begin()[:2], (1, positions[3]))
+        self.assertEqual(self.begin()[1].value, positions[-1])
+        self.lib.cache_test_time(7001)
+        self.assertEqual(self.audio_begin()[0], 0)  # no fresh stream
+
+    def test_audio_key_ring_wrap_gap_and_fallback(self):
+        self.setup_cache(27)
+        positions = [self.timed_h264_key(1000 + 100 * i, 2 * i) for i in range(20)]
+        self.lib.cache_test_time(3000)
+        self.assertEqual(self.audio_begin()[:2], (1, positions[4]))  # oldest retained of sixteen
+        self.push(packet(201, 0, b"audio"))
+        self.push(packet(201, 2, b"gap"))
+        self.assertEqual(self.audio_begin()[0], 0)
+
+    def test_audio_skips_evicted_key_and_stale_older_key(self):
+        self.setup_cache(27)
+        old = self.timed_h264_key(1000, 0)
+        for i in range(45000):
+            self.push(packet(201, i & 15, b"a"))
+        latest = self.timed_h264_key(3100, 2)
+        self.lib.cache_test_time(3200)
+        self.assertNotEqual(old, latest)
+        self.assertEqual(self.audio_begin()[:2], (1, latest))
+        self.lib.cache_test_time(4400)
+        self.push(packet(201, 45000 & 15, b"a"))
+        self.assertEqual(self.audio_begin()[:2], (1, latest))  # older key exceeds age limit
 
     def test_h264_requires_idr_and_preserves_programme(self):
         self.setup_cache(27)

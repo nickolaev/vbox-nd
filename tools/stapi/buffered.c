@@ -29,7 +29,9 @@ struct group {
 struct output {
     int fd;
     struct ts_cache *cache;
-    uint64_t cursor, deadline, flush_at;
+    uint64_t cursor, deadline, flush_at, start, snapshot;
+    unsigned audio_pid;
+    int audio_ahead;
     int started;
     size_t sent, length;
     uint8_t pending[188 * 128];
@@ -159,13 +161,14 @@ static int control(void *lib, struct group groups[TUNERS], struct output *out,
         close(fd);
         return 1;
     }
-    uint32_t words[2];
-    struct ts_cache *cache = read_words(fd, words, 2) ?
+    uint32_t words[3] = {0};
+    struct ts_cache *cache = read_words(fd, words, tag == 'F' ? 3 : 2) ?
                              find_cache(groups, words[0], words[1]) : NULL;
-    if (tag == 'S' && cache) {
+    if ((tag == 'S' || tag == 'F') && cache) {
         close_output(out);
         out->fd = fd;
         out->cache = cache;
+        if (tag == 'F') { out->audio_pid = words[2]; out->audio_ahead = 1; }
         out->deadline = milliseconds() + 8000;
         return 1;
     }
@@ -198,13 +201,18 @@ static void flush_output(struct output *out)
     struct pollfd fd = {.fd = out->fd, .events = POLLIN};
     if (poll(&fd, 1, 0) != 0) { close_output(out); return; }
     if (!out->started) {
-        if (ts_cache_begin(out->cache, &out->cursor, out->pending, &out->length) != 1) {
-            if (milliseconds() >= out->deadline) {
+        int result = out->audio_ahead ?
+            ts_cache_begin_audio(out->cache, out->audio_pid, &out->cursor, &out->snapshot,
+                                 out->pending, &out->length) :
+            ts_cache_begin(out->cache, &out->cursor, out->pending, &out->length);
+        if (result != 1) {
+            if (result < 0 || milliseconds() >= out->deadline) {
                 fprintf(stderr, "buffered output timed out waiting for an access point\n");
                 close_output(out);
             }
             return;
         }
+        out->start = out->cursor;
         out->started = 1;
     }
     /* A stalled client cannot prevent either tuner from being drained. */
@@ -214,10 +222,23 @@ static void flush_output(struct output *out)
              * A startup burst and a reader catching up remain unthrottled. */
             uint64_t now = milliseconds();
             size_t queued = ts_cache_queued(out->cache, out->cursor);
-            if (queued < 64 && now < out->flush_at) return;
+            if (!out->audio_ahead && queued < 64 && now < out->flush_at) return;
             out->sent = 0;
-            out->length = ts_cache_read(out->cache, &out->cursor, out->pending,
-                                        sizeof out->pending);
+            if (out->audio_ahead == 1) {
+                out->length = ts_cache_read_filtered(out->cache, &out->cursor, out->snapshot,
+                    out->audio_pid, 1, out->pending, sizeof out->pending);
+                if (out->cursor == out->snapshot) {
+                    out->audio_ahead = 2;
+                    out->cursor = out->start;
+                }
+            } else if (out->audio_ahead == 2) {
+                out->length = ts_cache_read_filtered(out->cache, &out->cursor, out->snapshot,
+                    out->audio_pid, 0, out->pending, sizeof out->pending);
+                if (out->cursor == out->snapshot) out->audio_ahead = 0;
+            } else {
+                out->length = ts_cache_read(out->cache, &out->cursor, out->pending,
+                                            sizeof out->pending);
+            }
             if (!out->length) return;
             if (out->length == SIZE_MAX) {
                 fprintf(stderr, "buffered output history overwritten\n");

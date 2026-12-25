@@ -30,7 +30,7 @@
       <div id="channels" class="channels" aria-live="polite"></div>
     </section>
     <aside class="side">
-      <section class="panel now-playing"><p class="eyebrow">NOW PLAYING</p><div id="watch-empty" class="watch-empty"><div class="play-icon">▶</div><h2>Pick a channel</h2><p>Select a channel from the list to start watching.</p></div><div id="watch" hidden><div class="watch-info"><span class="live">● LIVE</span><h2 id="watch-name"></h2><p id="watch-detail" class="muted"></p></div><video id="video" controls playsinline></video><div id="software-video" hidden></div><button id="stop-playback" class="button secondary wide" type="button" hidden>Stop playback</button><p id="playback-note" class="muted small"></p><a id="open-stream" class="button primary wide" href="#">Open stream</a><p class="small muted">Copy the HTTPS link into VLC. Use Fast VLC login or your admin credentials.</p>
+      <section class="panel now-playing"><p class="eyebrow">NOW PLAYING</p><div id="watch-empty" class="watch-empty"><div class="play-icon">▶</div><h2>Pick a channel</h2><p>Select a channel from the list to start watching.</p></div><div id="watch" hidden><div class="watch-info"><span class="live">● LIVE</span><h2 id="watch-name"></h2><p id="watch-detail" class="muted"></p></div><video id="video" controls playsinline></video><div id="software-video" hidden></div><canvas id="fast-video" hidden></canvas><button id="stop-playback" class="button secondary wide" type="button" hidden>Stop playback</button><p id="playback-note" class="muted small"></p><a id="open-stream" class="button primary wide" href="#">Open stream</a><p class="small muted">Copy the HTTPS link into VLC. Use Fast VLC login or your admin credentials.</p>
         <div class="udp">
           <strong>Send to VLC on this device</strong>
           <p class="small muted">In VLC, open the network stream <code id="udp-url">udp://@:1234</code> first. UDP is unencrypted and replaces browser playback.</p>
@@ -47,6 +47,9 @@
 <footer><span>VBox TV gateway</span><span><a href="/mpegts.LICENSE">Player license</a> · <a href="/mpegts.dependencies.LICENSE">Dependency notices</a></span></footer>
 <script src="/mpegts.min.js" defer></script>
 <script src="/avplayer/avplayer.js" defer></script>
+<script src="/mp2.js" defer></script>
+<script src="/ts-demux.js" defer></script>
+<script src="/fast-player.js" defer></script>
 <script src="/player.js" defer></script>
 <script src="/app.js" defer></script>
 </body>

@@ -16,7 +16,7 @@ from .browser_ts import BrowserTS
 
 COOKIE = "__Host-vbox"
 FLAGS = "Path=/; Secure; HttpOnly; SameSite=Strict"
-ASSETS = {"app.js", "player.js", "mpegts.min.js", "mpegts.LICENSE",
+ASSETS = {"app.js", "player.js", "fast-player.js", "ts-demux.js", "mp2.js", "mpegts.min.js", "mpegts.LICENSE",
           "mpegts.js.LICENSE.txt", "mpegts.dependencies.LICENSE"}
 DECODER = re.compile(r"avplayer/(?:avplayer\.js|[0-9]+\.avplayer\.js|decode/(?:mpeg2video|h264|mp3|aac)\.wasm|resample/resample\.wasm|stretchpitch/stretchpitch\.wasm)")
 TYPES = {"js": "text/javascript", "css": "text/css", "html": "text/html", "wasm": "application/wasm"}
@@ -152,10 +152,12 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith(("/stream/", "/browser/")):
             row = device.channels.get(path.split("/", 2)[2])
             if row:
-                return self.stream(row, path.startswith("/browser/"), token, vlc_password)
+                return self.stream(row, path.startswith("/browser/"), token, vlc_password,
+                                   fast=(authenticated and path.startswith("/stream/")
+                                         and self.path.partition("?")[2] == "fast=1"))
         self.send_error(404)
 
-    def stream(self, row, browser, token, vlc_password):
+    def stream(self, row, browser, token, vlc_password, fast=False):
         try:
             normalizer = BrowserTS(row) if browser else None
         except (KeyError, TypeError, ValueError):
@@ -165,7 +167,8 @@ class Handler(BaseHTTPRequestHandler):
                                 connection=self.connection)
         if not lease:
             return self.send_error(503, "Tuner busy")
-        stream = tuner.packets(lease, row, normalizer, self.connection)
+        stream = (tuner.packets(lease, row, normalizer, self.connection, fast=True) if fast else
+                  tuner.packets(lease, row, normalizer, self.connection))
         started = False
         check_at = time.monotonic() + 5
         try:

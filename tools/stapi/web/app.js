@@ -23,6 +23,7 @@ function render() {
   }
 }
 async function selectChannel(c) {
+  window.vboxPlaybackTiming = {tap:performance.now(), firstData:null, firstFrame:null, firstSound:null};
   stopPlayback();
   selected = `${c.frequency_khz}/${c.service_id}`; const url = `/stream/${selected}`;
   $("watch-empty").hidden = true; $("watch").hidden = false; $("watch-name").textContent = c.name || `Channel ${c.service_id}`;

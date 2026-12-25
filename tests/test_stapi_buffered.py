@@ -49,6 +49,36 @@ class BufferedBridgeTests(unittest.TestCase):
             call(b"S", struct.pack("=2I", 0, 2003)),
         ])
 
+    def test_fast_open_uses_catalogue_mpeg_audio_pid_and_other_modes_keep_s_tag(self):
+        hd = dict(HD, pids=[*HD["pids"], 403], streams=[
+            {"pid": 401, "type": 27}, {"pid": 402, "type": 4}, {"pid": 403, "type": 3}])
+        bridge = buffered.BufferedBridge([[hd]])
+        with patch.object(bridge, "prepare"), patch.object(bridge, "_channel") as channel:
+            bridge.open(hd, hd["pids"], fast=True)
+            bridge.open(hd, hd["pids"])
+            channel.assert_has_calls([call(b"F", struct.pack("=3I", 0, 2906, 403)),
+                                      call(b"S", struct.pack("=2I", 0, 2906))])
+        no_mpeg = dict(hd, streams=[{"pid": 401, "type": 27}, {"pid": 402, "type": 15}])
+        with patch.object(bridge, "prepare"), patch.object(bridge, "_channel") as channel:
+            bridge.open(no_mpeg, no_mpeg["pids"], fast=True)
+            channel.assert_called_once_with(b"S", struct.pack("=2I", 0, 2906))
+
+    def test_fast_rejects_reserved_or_conflicting_audio_pids(self):
+        bridge = buffered.BufferedBridge([[HD]])
+        for pid in (0, 17, HD["pmt_pid"], HD["pcr_pid"], 8192):
+            row = dict(HD, streams=[{"pid": 401, "type": 27}, {"pid": pid, "type": 3}])
+            with self.subTest(pid=pid), patch.object(bridge, "prepare"), \
+                    patch.object(bridge, "_channel") as channel:
+                bridge.open(row, row["pids"], fast=True)
+                channel.assert_called_once_with(b"S", struct.pack("=2I", 0, 2906))
+
+    def test_fast_unselected_programme_remains_uncached(self):
+        bridge = buffered.BufferedBridge([[SD]])
+        with patch.object(bridge, "prepare") as prepare, patch.object(live.LiveBridge, "open") as normal:
+            bridge.open(HD, HD["pids"], fast=True)
+            normal.assert_called_once_with(HD, HD["pids"])
+            prepare.assert_not_called()
+
     def test_readiness_only_queries_buffered_worker(self):
         bridge = buffered.BufferedBridge([[SD], [HD]])
         reply = MagicMock()
@@ -122,6 +152,18 @@ class BufferedBridgeTests(unittest.TestCase):
                             fallback.assert_not_called()
                         else:
                             fallback.assert_called_once_with(SD, SD["pids"])
+
+    def test_fast_stream_flag_reaches_buffered_bridge(self):
+        packet = b"\x47" + bytes(187)
+        bridge = buffered.BufferedBridge([[HD]])
+        lease = tuner.Lease("stream", "viewer", bridge=bridge)
+        client, peer = socket.socketpair()
+        with client, peer:
+            peer.sendall(packet)
+            peer.close()
+            with patch.object(bridge, "open", return_value=client) as opened:
+                self.assertEqual(list(tuner.packets(lease, HD, fast=True)), [packet])
+                opened.assert_called_once_with(HD, HD["pids"], fast=True)
 
     def test_udp_and_browser_use_live_path(self):
         packet = b"\x47" + bytes(187)

@@ -18,6 +18,10 @@ void ts_cache_push(struct ts_cache *cache, const uint8_t packet[TS_SIZE]);
 void ts_cache_push_at(struct ts_cache *cache, const uint8_t packet[TS_SIZE], uint64_t now_ms);
 int ts_cache_begin(struct ts_cache *cache, uint64_t *cursor,
                    uint8_t prefix[TS_PREFIX_SIZE], size_t *prefix_len);
+int ts_cache_begin_audio(struct ts_cache *cache, unsigned pid, uint64_t *cursor,
+                         uint64_t *end, uint8_t prefix[TS_PREFIX_SIZE], size_t *prefix_len);
+size_t ts_cache_read_filtered(struct ts_cache *cache, uint64_t *cursor, uint64_t end,
+                              unsigned pid, int match, uint8_t *out, size_t cap);
 /* Queued packets, or SIZE_MAX if the reader has fallen behind history. */
 size_t ts_cache_queued(struct ts_cache *cache, uint64_t cursor);
 size_t ts_cache_read(struct ts_cache *cache, uint64_t *cursor, uint8_t *out, size_t cap);

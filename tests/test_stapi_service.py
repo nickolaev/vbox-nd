@@ -80,13 +80,16 @@ class ServiceTests(unittest.TestCase):
         for path in ("/login.js", "/style.css"):
             self.assertEqual(self.request(path)[0], 200)
         for path in ("/api/status", "/channels.json", "/scan-status", "/playlist.m3u",
-                     "/app.js", "/player.js", STREAM, "/browser/482000/2"):
+                     "/app.js", "/player.js", "/fast-player.js", "/ts-demux.js", "/mp2.js", STREAM, "/browser/482000/2"):
             self.assertEqual(self.request(path)[0], 401, path)
         for path in ("/api/scan", "/api/udp", "/api/udp/stop", "/api/reboot"):
             self.assertEqual(self.request(path, {}, Host="localhost:8080")[0], 401)
         self.assertEqual(self.request("/api/login", {"password": "wrong"})[0], 401)
         self.login()
         self.assertIn(b"Force rescan", self.request("/")[1])
+        for path in ("/fast-player.js", "/ts-demux.js", "/mp2.js"):
+            self.assertEqual(self.request(path)[0], 200, path)
+            self.assertIn("javascript", self.headers["Content-Type"])
         self.assertEqual(json.loads(self.request("/channels.json")[1]), [ROW])
         self.assertEqual(json.loads(self.request("/api/status")[1])["channel_count"], 1)
         self.assertEqual(self.request("/api/logout", {})[0], 200)
@@ -193,6 +196,18 @@ assert not control.recv(1)
                 finally:
                     first.close()
                     self.device.tuner.close()
+
+    def test_fast_stream_is_opted_in_only_for_authenticated_browser_session(self):
+        with patch.object(tuner, "packets", side_effect=lambda *args, **kwargs: (p for p in [bytes(188)])) as packets:
+            self.assertEqual(self.request(STREAM + "?fast=1")[0], 401)
+            self.assertEqual(self.request(STREAM + "?fast=1", Authorization=self.basic())[0], 200)
+            self.assertNotIn("fast", packets.call_args.kwargs)
+            self.login()
+            self.assertEqual(self.request(STREAM + "?fast=1")[0], 200)
+            self.assertEqual(packets.call_args.kwargs, {"fast": True})
+            for path in (STREAM, STREAM + "?fast=0", STREAM + "?fast=1&pid=99"):
+                self.assertEqual(self.request(path)[0], 200)
+                self.assertNotIn("fast", packets.call_args.kwargs)
 
     def test_browser_assets_and_unsupported_stream(self):
         self.login()

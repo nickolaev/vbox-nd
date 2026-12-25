@@ -72,7 +72,7 @@ class BufferedBridge(LiveBridge):
             client.settimeout(2)
             return client.recv(1) == b"1"
 
-    def open(self, row, pids):
+    def open(self, row, pids, fast=False):
         item = self.programmes.get((*multiplex(row), row["service_id"]))
         if item is None or tuple(pids) != item[2]:
             return super().open(row, pids)
@@ -82,6 +82,17 @@ class BufferedBridge(LiveBridge):
             # Unsupported or unavailable second frontend. The normal single
             # tuner mode remains available after full SDK cleanup.
             return super().open(row, pids)
+        if fast:
+            streams = row.get("streams", [])
+            video = next((stream for stream in streams if stream.get("type") in (2, 27)), None)
+            audio = next((stream for stream in streams if stream.get("type") == 3), None)
+            audio = audio or next((stream for stream in streams if stream.get("type") == 4), None)
+            if (video and video.get("type") == 27 and audio
+                    and not any(stream.get("type") == 15 for stream in streams)
+                    and type(audio.get("pid")) is int and 0 < audio["pid"] < 8192
+                    and audio["pid"] in pids
+                    and audio["pid"] not in (17, row["pmt_pid"], row["pcr_pid"], video["pid"])):
+                return self._channel(b"F", struct.pack("=3I", *item[:2], audio["pid"]))
         return self._channel(b"S", struct.pack("=2I", *item[:2]))
 
     def open_uncached(self, row, pids):

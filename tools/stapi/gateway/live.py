@@ -5,6 +5,7 @@ import struct
 import subprocess
 
 from . import RUNTIME
+from .priority import streaming_priority
 
 
 class LiveBridge:
@@ -21,15 +22,15 @@ class LiveBridge:
             return False
         self.close()
         control, child = socket.socketpair()
+        self.control = control
         try:
             control.settimeout(2)
-            with child:
+            with child, streaming_priority():
                 self.process = subprocess.Popen([str(RUNTIME / "run"), mode],
                                                 stdin=child, start_new_session=True)
         except BaseException:
-            control.close()
+            self.close()
             raise
-        self.control = control
         self.mode = mode
         return True
 
@@ -57,13 +58,13 @@ class LiveBridge:
         return self._channel(b"T", header)
 
     def close(self):
-        if self.process is None:
-            return
-        self.control.close()
-        try:
-            # Closing the control socket requests full vendor SDK cleanup.
-            self.process.wait(timeout=8)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.process.wait()
+        if self.control is not None:
+            self.control.close()
+        if self.process is not None:
+            try:
+                # Closing the control socket requests full vendor SDK cleanup.
+                self.process.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
         self.process = self.control = self.mode = None

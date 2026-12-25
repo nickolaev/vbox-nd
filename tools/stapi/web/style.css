@@ -28,3 +28,5 @@
 #vlc-message { font-size:12px; }
 #vlc-result { display:flex; gap:8px; margin-top:8px; }
 #vlc-password { min-width:0; margin:0; font-family:monospace; }
+
+#fast-video{width:100%;aspect-ratio:16/9;object-fit:contain;background:#15201d}

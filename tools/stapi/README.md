@@ -112,14 +112,27 @@ software ChaCha20-Poly1305 substantially faster than AES-GCM. The service
 retains both AES-GCM suites, the existing TLS minimum version, certificate
 verification and authentication.
 
+On Linux, capture and streaming workers use a nice value of -10 without
+changing scheduling policies. This gives ordinary-scheduler delivery threads
+more CPU weight than SSH/sudo password verification; existing vendor real-time
+thread policies remain intact. The HTTP/UDP worker restores its original
+priority when its stream closes; the bridge inherits the capture priority
+when it starts.
+The gateway's main thread and web password-verification workers retain their
+original priority. This does not change PAM, password hashes, TLS or
+real-time scheduling. If raising priority is unavailable, the gateway logs
+the failure and continues at its existing priority. SSH/sudo authentication
+can take longer while capture and streaming consume the CPU; authentication
+deadlines remain unchanged.
+
 #### Experimental warm HTTPS programmes
 
 The compiled bridge can keep selected programmes ready on one or both DVB-C
 tuners. It filters packets in SH4 code, retains a bounded transport history,
-and starts a new VLC response with PAT, PMT, PCR and a recent MPEG-2 I-picture
+and starts a new original-stream response with PAT, PMT, PCR and a recent MPEG-2 I-picture
 or H.264 IDR access point. Each programme uses up to 8 MiB of packet history.
 An access point older than 3.5 seconds, a continuity gap or an overwritten
-buffer invalidates the cached start. VLC starts slightly behind the broadcast
+buffer invalidates the cached start. Playback starts slightly behind the broadcast
 live edge when replaying the cached access point.
 An active stream continues through ordinary transport continuity gaps so the
 decoder can recover. A new viewer waits for a fresh validated access point.
@@ -145,8 +158,23 @@ single-tuner mode. A rescan reloads the selection against the new catalogue.
 
 The first HTTPS request for a selected programme starts the configured
 captures. Subsequent requests can use their retained access points.
-Unselected programmes, browser-normalized playback and UDP use the ordinary
-capture path. Leaving the warm groups or waiting for the normal idle
+The browser's H.264/MP2 player requests `/stream/<frequency>/<service>?fast=1`.
+For an authenticated browser and a selected, compatible buffered programme,
+the gateway selects the newest valid retained access point at least two seconds
+old, or the oldest available valid point if none is old enough. It retains up
+to 16 completed access points and rejects points older than 3.5 seconds or
+already evicted from packet history. Stale input, continuity gaps and PMT
+changes invalidate cached joins. The fast snapshot is capped at 24,576 transport
+packets (4,620,288 bytes). The gateway sends cached packets for the selected
+MPEG audio PID first, then the remaining cached packets and ordinary transport.
+The player uses their timestamps to align the first decodable picture and audio
+on a shared clock, with a 16 ms initial scheduling lead. If audio arrives late,
+it shifts the shared clock forward to avoid overlapping subsequent buffers.
+The older starting point provides more playable audio but increases distance from
+the live edge. Key age is not a measurement of glass-to-glass latency. Without
+a compatible buffered cache, or when the query is ignored by an older gateway,
+the player receives the ordinary stream. Legacy clients do not use the query. Unselected programmes,
+legacy browser-normalized playback and UDP use the ordinary capture path. Leaving the warm groups or waiting for the normal idle
 shutdown requires acquiring and filling the caches again. Authentication
 and the single-viewer lease still apply. The mode uses one SDK process with
 independently drained rings, and all tuner control operations occur on its
@@ -211,13 +239,29 @@ Authenticated reads include `/channels.json`, `/api/status`, `/scan-status`,
 
 ## Browser playback
 
-The bundled [mpegts.js](https://github.com/xqq/mpegts.js) 1.8.2 repackages
+Select a channel in the web interface to start playback. For a channel with
+H.264 video and MPEG audio, the browser can read the original `/stream/`
+transport stream, demultiplex it locally, decode H.264 with WebCodecs and
+decode MPEG-1 Layer II audio in the bundled JavaScript decoder. Audio is
+scheduled with Web Audio using broadcast timestamps. The decoder currently
+supports 48 kHz MPEG-1 Layer II using the standard allocation table for at
+least 56 kbit/s per channel; MPEG-2 low-sampling-rate audio and other sampling
+rates are not supported by this path. The browser must support the broadcast's
+actual H.264 format, which can include interlaced video. Availability of the
+APIs does not guarantee that a given stream will decode on a device.
+
+When a selected channel or browser cannot use that path, the player tries its
+legacy paths where available. The bundled [mpegts.js](https://github.com/xqq/mpegts.js) 1.8.2 repackages
 H.264/AAC streams for compatible browsers without re-encoding. Its Apache 2.0
 license and bundled notices are in `web/mpegts.LICENSE` and
 `web/mpegts.js.LICENSE.txt`, with dependency licenses in
 `web/mpegts.dependencies.LICENSE`. The browser filter uses the scanned track
-types. Use the playlist or stream link with a compatible external player if
-playback fails.
+types. The optional software path below can cover additional codecs when its
+assets are supplied. Use the playlist or stream link with a compatible
+external player if playback fails. The picture and audio times shown by the
+new player are local timing diagnostics; audio time is when playback was
+scheduled, not a measurement of audible sound. Browser startup and switching
+performance still need physical-device testing.
 
 ### Browser software decoder
 
